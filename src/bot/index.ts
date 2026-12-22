@@ -1,4 +1,4 @@
-import { ActivityType, Client, Events, GatewayIntentBits, type Guild } from 'discord.js';
+import { ActivityType, Client, Team, TeamMemberMembershipState, TeamMemberRole, Events, GatewayIntentBits, type Guild } from 'discord.js';
 import { createVault } from '../core/crypto.ts';
 import { openDatabase } from '../core/db.ts';
 import { createEntries } from '../core/entries.ts';
@@ -20,7 +20,19 @@ const entries = createEntries(db, vault);
 const polls = createPolls(db);
 const localeOf = (guildId: string) => getSettings(db, guildId).locale;
 const publisher = createPublisher({ entries, gateway: createGateway(client, polls, localeOf), settings: (g, c) => getSettings(db, g, c), openPoll: (id, poll) => polls.open(id, poll) });
-const handle = createHandler({ client, db, vault, entries, polls, publisher, sendLog: createLogSender({ db, vault, token }), baseUrl: process.env.BASE_URL || 'http://localhost:3000' });
+/** Propriétaire de l'application Discord, membres de son équipe, ou identifiants de DEVELOPER_IDS. */
+const extraDevelopers = (process.env.DEVELOPER_IDS ?? '').split(/[\s,]+/).filter(Boolean);
+let owners: { at: number; ids: string[] } | null = null;
+async function isDeveloper(userId: string): Promise<boolean> {
+  if (extraDevelopers.includes(userId)) return true;
+  if (!owners || Date.now() - owners.at > 300_000) {
+    const { owner } = await client.application!.fetch();
+    const ids = owner instanceof Team ? owner.members.filter((m) => m.membershipState === TeamMemberMembershipState.Accepted && m.role !== TeamMemberRole.ReadOnly).map((m) => m.id) : owner ? [owner.id] : [];
+    owners = { at: Date.now(), ids };
+  }
+  return owners.ids.includes(userId);
+}
+const handle = createHandler({ isDeveloper, client, db, vault, entries, polls, publisher, sendLog: createLogSender({ db, vault, token }), baseUrl: process.env.BASE_URL || 'http://localhost:3000' });
 
 // Commandes enregistrées serveur par serveur : Discord les affiche aussitôt, contrairement aux globales.
 const registered = new Map<string, string>();

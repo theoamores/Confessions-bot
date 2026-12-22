@@ -1,4 +1,5 @@
 import { ApplicationCommandType, ChannelType, ContextMenuCommandBuilder, InteractionContextType, PermissionFlagsBits, SlashCommandBuilder, type RESTPostAPIContextMenuApplicationCommandsJSONBody as MenuJson, type RESTPostAPIChatInputApplicationCommandsJSONBody as Json } from 'discord.js';
+import { configCommands } from './config-commands.ts';
 import type { GuildSettings } from '../core/settings.ts';
 
 const cmd = (name: string, en: string, fr: string) => new SlashCommandBuilder().setName(name).setDescription(en).setDescriptionLocalizations({ fr }).setContexts(InteractionContextType.Guild);
@@ -36,14 +37,7 @@ export function globalCommands(): Json[] {
     cmd('confessunban', 'Lift a block', 'Lever un blocage').setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
       .addSubcommand((s) => opt(s, 'user', 'By member', 'Par membre').addUserOption((o) => opt(o, 'user', 'Member', 'Membre').setRequired(true)))
       .addSubcommand((s) => opt(s, 'confession', 'By murmur', 'Par murmure').addStringOption((o) => opt(o, ...link).setRequired(true))),
-    cmd('config', 'Set up Murmure', 'Régler Murmure').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-      .addSubcommand((s) => opt(s, 'show', 'See the main settings', 'Voir les réglages principaux'))
-      .addSubcommand((s) => opt(s, 'channel-add', 'Open a channel to murmurs', 'Ouvrir un salon aux murmures').addChannelOption((o) => opt(o, 'channel', 'Channel', 'Salon').setRequired(true).addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
-      .addSubcommand((s) => opt(s, 'channel-remove', 'Close a channel to murmurs', 'Fermer un salon aux murmures').addChannelOption((o) => opt(o, 'channel', 'Channel', 'Salon').setRequired(true)))
-      .addSubcommand((s) => opt(s, 'review', 'Read messages before they appear', 'Relire avant publication').addChannelOption((o) => opt(o, 'channel', 'Empty = off', 'Vide = désactivé').addChannelTypes(ChannelType.GuildText)).addBooleanOption((o) => opt(o, 'anonymous', 'Hide authors from staff', 'Cacher les auteurs à l’équipe')))
-      .addSubcommand((s) => opt(s, 'panel', 'Post permanent buttons', 'Poser des boutons permanents').addChannelOption((o) => opt(o, 'channel', 'Empty = here', 'Vide = ici').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
-      .addSubcommand((s) => opt(s, 'logs', 'Choose the log channel', 'Choisir le salon de logs').addChannelOption((o) => opt(o, 'channel', 'Empty = off', 'Vide = désactivé').addChannelTypes(ChannelType.GuildText))),
-  ].map((c) => c.toJSON());
+  ].map((c) => c.toJSON()).concat(configCommands());
 }
 
 /** Actions du clic droit sur un message. */

@@ -8,15 +8,16 @@ import type { SendLog } from '../core/log-sender.ts';
 import { isExempt, willIdentify, type Author, type LogEvent } from '../core/logs.ts';
 import { parseChoices, type Polls } from '../core/polls.ts';
 import { runExclusive } from '../core/queue.ts';
-import { getSettings, saveSettings, type GuildSettings } from '../core/settings.ts';
+import { getSettings, type GuildSettings } from '../core/settings.ts';
 import { EVERYWHERE, getState, setState } from '../core/state.ts';
 import { t, type TextKey } from '../core/texts.ts';
+import { createConfig } from './config.ts';
 import { menuAction, resolveCommand } from './commands.ts';
 import { readFormId, rejectForm, submissionForm } from './forms.ts';
-import { buttonRow, refreshPoll, relative, textChannel } from './gateway.ts';
-import { channelButtons, type createPublisher } from './publisher.ts';
+import { refreshPoll, relative, textChannel } from './gateway.ts';
+import type { createPublisher } from './publisher.ts';
 
-export interface BotDeps { client: Client; db: DatabaseSync; vault: Vault; entries: Entries; polls: Polls; publisher: ReturnType<typeof createPublisher>; sendLog: SendLog; baseUrl: string }
+export interface BotDeps { client: Client; db: DatabaseSync; vault: Vault; entries: Entries; polls: Polls; publisher: ReturnType<typeof createPublisher>; sendLog: SendLog; baseUrl: string; isDeveloper(userId: string): Promise<boolean> }
 type Repliable = ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'> | MessageContextMenuCommandInteraction<'cached'> | ModalSubmitInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
 const QUIET = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
 const STAFF = [PermissionFlagsBits.KickMembers, PermissionFlagsBits.BanMembers, PermissionFlagsBits.ManageGuild];
@@ -44,6 +45,7 @@ export function createHandler(deps: BotDeps) {
   };
   const log = (guildId: string, event: LogEvent, s: GuildSettings) => void sendLog(guildId, event, s).catch(() => {});
 
+  const config = createConfig(deps);
   const refreshing = new Set<number>();
   const blockedEverywhere = (userId: string) => isBlocked(db, EVERYWHERE, vault.fingerprint(EVERYWHERE, userId));
   function find(guildId: string, raw: string): Entry | null {
@@ -337,37 +339,15 @@ export function createHandler(deps: BotDeps) {
         log(i.guildId, { ...moderator, ...subject }, s);
         return say(i, s, 'ok.blocked');
       }
-      case 'config': {
-        if (!i.member.permissions.has(PermissionFlagsBits.ManageGuild)) return say(i, s, 'no.staff');
-        const sub = i.options.getSubcommand();
-        if (sub === 'panel') {
-          const buttons = channelButtons(s).filter((b) => b.action !== 'reply');
-          if (!s.channels.length || !buttons.length) return say(i, s, buttons.length ? 'no.channel' : 'no.disabled');
-          await i.deferReply({ flags: MessageFlags.Ephemeral });
-          const target = await textChannel(client, i.options.getChannel('channel')?.id ?? i.channelId);
-          await target.send({ embeds: [new EmbedBuilder().setTitle(t(s.locale, 'panel.title')).setDescription(t(s.locale, 'panel.text')).setColor(0xffd23f)], components: [buttonRow(buttons)] });
-          return say(i, s, 'ok.panel', { channel: `<#${target.id}>` });
-        }
-        const none = t(s.locale, 'word.none');
-        if (sub === 'show') return say(i, s, 'config.show', {
-          channels: s.channels.map((c) => `<#${c}>`).join(' ').slice(0, 1500) || none, review: s.reviewChannel ? `<#${s.reviewChannel}>` : none,
-          logs: [s.logChannel && `<#${s.logChannel}>`, s.logWebhookSealed && t(s.locale, 'word.webhook')].filter(Boolean).join(' + ') || none, url: `${deps.baseUrl}/g/${i.guildId}`,
-        });
-        const channel = i.options.getChannel('channel')?.id ?? '';
-        const anonymous = i.options.getBoolean('anonymous');
-        const patch: Partial<GuildSettings> = sub === 'channel-add' ? { channels: [...new Set([...s.channels, channel])] }
-          : sub === 'channel-remove' ? { channels: s.channels.filter((c) => c !== channel) }
-          : sub === 'review' ? { reviewChannel: channel, ...(anonymous !== null && { reviewAnonymous: anonymous }) } : { logChannel: channel };
-        const next = saveSettings(db, i.guildId, patch, i.user.id);
-        log(i.guildId, { name: 'settings', moderatorId: i.user.id, detail: `/config ${sub}` }, next);
-        return say(i, next, 'ok.saved');
-      }
+      case 'config': case 'developer': return config.command(i);
     }
   }
 
   async function route(i: Interaction<'cached'>): Promise<unknown> {
     if (i.isChatInputCommand()) return command(i);
     if (i.isMessageContextMenuCommand()) return menu(i);
+    if ((i.isStringSelectMenu() || i.isButton()) && i.customId.startsWith('cfg:')) return config.component(i);
+    if (i.isModalSubmit() && i.customId === 'cfg:webhook') return config.modal(i);
     if (i.isStringSelectMenu() && i.customId.startsWith('vote:')) return vote(i, Number(i.customId.slice(5)));
     if (i.isModalSubmit()) {
       const ref = readFormId(i.customId);

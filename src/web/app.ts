@@ -4,11 +4,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { addBlock, clearBlocks, listBlocks, removeBlock } from '../core/blocks.ts';
 import type { Vault } from '../core/crypto.ts';
-import { applyFilter, validateFilter } from '../core/filter.ts';
+import { applyFilter } from '../core/filter.ts';
 import type { SendLog } from '../core/log-sender.ts';
-import { getSettings, LOG_EVENTS, LOG_FIELDS, saveSettings, SettingsError, type GuildSettings } from '../core/settings.ts';
+import { getSettings, LOG_EVENTS, LOG_FIELDS, saveSettings, SettingsError } from '../core/settings.ts';
 import { EVERYWHERE, getState, PRESENCES, setState, type AppState } from '../core/state.ts';
 import { t } from '../core/texts.ts';
+import { openTickets, settleTicket } from '../core/tickets.ts';
+import { checkPatterns, exportSettings, importSettings } from '../core/transfer.ts';
 import { maskWebhook, parseWebhookUrl } from '../core/webhook.ts';
 import type { BotGuild, DiscordApi, ProfilePatch } from './discord-api.ts';
 import { readForm, SPACES, splitDuration, type Space } from './fields.ts';
@@ -19,7 +21,6 @@ type Say = (fr: string, en: string) => string;
 type Form = Record<string, string | undefined>;
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DAY = 86_400_000;
-const PRIVATE: (keyof GuildSettings)[] = ['logWebhookSealed', 'exemptUsers'];
 const INVITE_PERMISSIONS = '326484741120';
 const FIELD_NAMES: Record<string, [string, string]> = {
   filterPatterns: ['Expressions régulières', 'Regular expressions'], color: ['Couleur', 'Colour'], confessAliases: ['Autres noms de /confess', 'Other names for /confess'], replyAliases: ['Autres noms de /reply', 'Other names for /reply'],
@@ -101,14 +102,6 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
   // ---- Espace développeur ----
   const d = express.Router();
   d.use((_req, res, next) => (res.locals.dev ? next() : stop(res, 403, L(res)('Accès refusé', 'Access denied'), L(res)('Cette page est réservée au développeur du bot.', 'This page is for the bot’s developer only.'))));
-  const openTickets = (guildId: string) => db.prepare("SELECT t.id, t.kind, t.body_sealed, t.created_at, e.number FROM tickets t LEFT JOIN entries e ON e.id = t.entry_id WHERE t.guild_id = ? AND t.status = 'open' ORDER BY t.id DESC LIMIT 100").all(guildId)
-    .map((r) => ({ id: Number(r.id), kind: String(r.kind), number: r.number, ...(JSON.parse(vault.open(String(r.body_sealed))) as { text: string; reason: string }) }));
-  function settleTicket(guildId: string, id: unknown, action: unknown): void {
-    const ticket = db.prepare("SELECT * FROM tickets WHERE id = ? AND guild_id = ? AND status = 'open'").get(Number(id) || 0, guildId);
-    if (!ticket) return;
-    if (ticket.kind === 'appeal' && action === 'accept') removeBlock(db, guildId, { fingerprint: String(ticket.author_print) });
-    db.prepare("UPDATE tickets SET status = 'closed', body_sealed = NULL WHERE id = ?").run(Number(ticket.id));
-  }
   d.get('/', async (_req, res) => {
     const count = (sql: string) => new Map(db.prepare(sql).all().map((r) => [String(r.guild_id), Number(r.n)]));
     const published = count("SELECT guild_id, count(*) AS n FROM entries WHERE status = 'published' GROUP BY guild_id");
@@ -117,7 +110,7 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
     const guilds = (await api.botGuilds()).map((g) => ({ ...g, ready: getSettings(db, g.id).channels.length > 0, published: published.get(g.id) ?? 0, waiting: waiting.get(g.id) ?? 0, errors: errors.get(g.id) ?? 0 })).sort((a, b) => b.published - a.published || a.name.localeCompare(b.name, 'fr'));
     const state = getState(db);
     const alive = state.heartbeat !== null && Date.now() - state.heartbeat.at < 45_000;
-    res.render('developer', { guilds, state, alive, PRESENCES, blocks: listBlocks(db, EVERYWHERE), tickets: openTickets(EVERYWHERE), flash: takeFlash(need(res)) });
+    res.render('developer', { guilds, state, alive, PRESENCES, blocks: listBlocks(db, EVERYWHERE), tickets: openTickets(db, vault, EVERYWHERE), flash: takeFlash(need(res)) });
   });
   d.post('/state', (req, res) => {
     const body = req.body as Form;
@@ -141,7 +134,7 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
     }
     res.redirect(303, '/dev');
   });
-  d.post('/tickets/:ticket', (req, res) => { settleTicket(EVERYWHERE, req.params.ticket, (req.body as Form).action); res.redirect(303, '/dev'); });
+  d.post('/tickets/:ticket', (req, res) => { settleTicket(db, EVERYWHERE, req.params.ticket, (req.body as Form).action); res.redirect(303, '/dev'); });
   d.post('/leave', async (req, res) => {
     const { guild, confirm } = req.body as Form;
     const target = (await api.botGuilds()).find((g) => g.id === guild);
@@ -171,10 +164,6 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
     flash(res, false, `${name ? L(res)(...name) : error.field} : ${L(res)(error.message, 'this value is not accepted.')}`);
   }
   const changed = (req: Request, res: Response, detail: string) => void sendLog(gid(req), { name: 'settings', moderatorId: need(res).userId, detail }, getSettings(db, gid(req))).catch(() => {});
-  function checkPatterns(patch: Partial<GuildSettings>): void {
-    const bad = validateFilter(patch.filterPatterns ?? [])[0];
-    if (bad) throw new SettingsError('filterPatterns', `ligne ${bad.line}, ${bad.message}`);
-  }
   async function shared(req: Request, res: Response) {
     const s = getSettings(db, gid(req));
     return { flash: takeFlash(need(res)), guildId: gid(req), guild: await api.guild(gid(req)), s, channel: '', label: (k: string) => t(s.locale, k as Parameters<typeof t>[1]) };
@@ -182,8 +171,7 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
 
   g.get('/', (req, res) => back(req, res, 'publier'));
   g.get('/export', (req, res) => {
-    const data = Object.fromEntries(Object.entries(getSettings(db, gid(req))).filter(([k]) => !PRIVATE.includes(k as keyof GuildSettings)));
-    res.attachment(`murmure-${gid(req)}.json`).json(data);
+    res.attachment(`murmure-${gid(req)}.json`).json(exportSettings(db, gid(req)));
   });
   g.get('/assistant', async (req, res) => res.render('assistant', { ...(await shared(req, res)), space: 'assistant' }));
   g.get('/:space', async (req, res, next) => {
@@ -198,7 +186,7 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
     const hook = webhook && space === 'journal' ? await api.webhook(webhook.id, webhook.token).catch(() => undefined) : undefined;
     res.render(space, {
       hook, elsewhere: hook ? hook.guildId !== id : false, selfExempt: s.exemptUsers.includes(need(res).userId),
-      ...base, s, space, channel, tickets: space === 'journal' ? openTickets(id) : [], webhook: webhook && maskWebhook(webhook), blocks: listBlocks(db, id), splitDuration, LOG_FIELDS, LOG_EVENTS,
+      ...base, s, space, channel, tickets: space === 'journal' ? openTickets(db, vault, id) : [], webhook: webhook && maskWebhook(webhook), blocks: listBlocks(db, id), splitDuration, LOG_FIELDS, LOG_EVENTS,
       deliveries: db.prepare('SELECT target, error, at FROM deliveries WHERE guild_id = ?').all(id),
       history: db.prepare('SELECT actor_id, fields, at FROM settings_history WHERE guild_id = ? ORDER BY id DESC LIMIT 20').all(id),
       stats: db.prepare("SELECT kind, count(*) AS total, sum(created_at > ?) AS week FROM entries WHERE guild_id = ? AND status = 'published' GROUP BY kind").all(Date.now() - 7 * DAY, id),
@@ -257,7 +245,7 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
     changed(req, res, 'Dashboard, blocages');
     back(req, res, 'proteger');
   });
-  g.post('/tickets/:ticket', (req, res) => { settleTicket(gid(req), req.params.ticket, (req.body as Form).action); back(req, res, 'journal'); });
+  g.post('/tickets/:ticket', (req, res) => { settleTicket(db, gid(req), req.params.ticket, (req.body as Form).action); back(req, res, 'journal'); });
   g.post('/profile', async (req, res) => {
     const body = req.body as Form;
     const patch: ProfilePatch = { nick: (body.nick ?? '').trim().slice(0, 32) || null, bio: (body.bio ?? '').trim().slice(0, 190) || null };
@@ -271,11 +259,7 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
   });
   g.post('/import', (req, res) => {
     try {
-      const raw = JSON.parse((req.body as Form).json ?? '') as Record<string, unknown>;
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SyntaxError();
-      const patch = Object.fromEntries(Object.entries(raw).filter(([k]) => !PRIVATE.includes(k as keyof GuildSettings))) as Partial<GuildSettings>;
-      if (Array.isArray(patch.filterPatterns)) checkPatterns(patch);
-      saveSettings(db, gid(req), patch, need(res).userId);
+      importSettings(db, gid(req), (req.body as Form).json ?? '', need(res).userId);
       flash(res, true, L(res)('Réglages importés.', 'Settings imported.'));
       changed(req, res, 'Dashboard, import');
     } catch (error) {

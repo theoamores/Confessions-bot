@@ -8,8 +8,8 @@ import { TEXTS } from '../src/core/texts.ts';
 
 test('toutes les commandes prévues, gestion réservée', () => {
   const all = globalCommands();
-  assert.deepEqual(all.map((c) => c.name).sort(), ['appeal', 'checklogs', 'confess', 'confessban', 'confessunban', 'config', 'delete', 'help', 'lock', 'notify', 'poll', 'remove', 'reply', 'report']);
-  for (const c of all) assert.equal(Boolean(c.default_member_permissions), ['confessban', 'confessunban', 'config', 'lock', 'remove'].includes(c.name), c.name);
+  assert.deepEqual(all.map((c) => c.name).sort(), ['appeal', 'checklogs', 'confess', 'confessban', 'confessunban', 'config', 'delete', 'developer', 'help', 'lock', 'notify', 'poll', 'remove', 'reply', 'report']);
+  for (const c of all) assert.equal(Boolean(c.default_member_permissions), ['confessban', 'confessunban', 'config', 'developer', 'lock', 'remove'].includes(c.name), c.name);
 });
 test('alias sans doublon ni nom réservé', () => {
   const s = { confessAliases: ['aveu', 'help'], replyAliases: ['aveu', 'écho'] };

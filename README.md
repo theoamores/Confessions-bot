@@ -36,6 +36,15 @@ Ouvre <http://localhost:3000>, invite Murmure, puis suis l'**Assistant**.
 - Le propriétaire de l'application Discord (ou les membres de son équipe) est reconnu comme développeur. Il peut régler tous les serveurs et ouvrir la page **Développeur** : pause générale, statut, blocage général, départ d'un serveur.
 - Pour ajouter d'autres développeurs, mets leurs identifiants dans `DEVELOPER_IDS`, séparés par des virgules. Cet accès est total : ne le donne qu'à des personnes de confiance.
 
+## Régler Murmure depuis Discord
+
+`/config` couvre tous les réglages d'un serveur (permission « Gérer le serveur ») et `/developer` ceux du bot entier (développeur seulement). Les deux partagent la même base que le dashboard.
+
+- `/config show` affiche tout ; `/config log-content` ouvre deux menus à cocher.
+- `only-in` limite un réglage à un salon, après `/config general per-channel:True`.
+- Écris `-` pour vider un texte (pied de message, bouton, pseudo).
+- Durées : `30m`, `2h`, `1j`, ou `0` pour aucune.
+
 ## Logs
 
 Dans **Journal** :

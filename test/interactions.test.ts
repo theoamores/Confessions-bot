@@ -32,7 +32,7 @@ function setup() {
   };
   saveSettings(db, G, { channels: [C] }, U);
   const publisher = createPublisher({ entries, gateway, settings: (g, c) => getSettings(db, g, c) });
-  const handle = createHandler({ client: { guilds: { cache: new Map() }, users: { send: async () => {} } } as never, db, vault, entries, polls: createPolls(db), publisher, sendLog: async () => [], baseUrl: '' });
+  const handle = createHandler({ client: { guilds: { cache: new Map() }, users: { send: async () => {} } } as never, db, vault, entries, polls: createPolls(db), publisher, sendLog: async () => [], baseUrl: '', isDeveloper: async () => false });
   /** Interaction factice qui note chaque réponse, comme le ferait Discord. */
   function make(kind: 'button' | 'modal' | 'command', extra: Record<string, unknown> = {}) {
     const said: string[] = [];
