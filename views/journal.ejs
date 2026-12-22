@@ -1,0 +1,19 @@
+<%- include('_top', { title: 'Journal' }) %>
+<h1><%= L('Ce que l’équipe voit', 'What staff can see') %></h1>
+<%- include('_scope') %><%- include('_open') %>
+<section class="sheet"><h2><%= L('Contenu des logs', 'Log content') %></h2><%- include('_channel', { name: 'logChannel', text: L('Salon de logs', 'Log channel') }) %>
+<%- include('_picks', { name: 'logFields', text: L('Informations affichées', 'Information shown'), items: LOG_FIELDS.map((id) => ({ id, name: label('field.' + id) })) }) %>
+<%- include('_picks', { name: 'logEvents', text: L('Événements', 'Events'), items: LOG_EVENTS.map((id) => ({ id, name: label('log.' + id) })) }) %>
+<p><%= L('Si l’auteur est visible, le membre en est averti avant d’envoyer.', 'If authors are visible, members are told before they send.') %></p></section>
+<% if (!channel) { %><section class="sheet"><h2><%= L('Jamais identifiés', 'Never identified') %></h2><%- include('_picks', { name: 'exemptRoles', text: L('Rôles', 'Roles'), items: guild.roles }) %><label><%= L('Membres : un identifiant Discord par ligne', 'Members: one Discord ID per line') %><textarea name="exemptUsers" rows="4"><%= s.exemptUsers.join('\n') %></textarea></label></section><% } %>
+<button><%= L('Enregistrer', 'Save') %></button></form>
+<section class="sheet"><h2>Webhook</h2><p><%= webhook ?? L('Aucun webhook. Il peut s’ajouter au salon ou le remplacer.', 'No webhook. It can add to the channel or replace it.') %></p>
+<form method="post" action="/g/<%= guildId %>/webhook"><input type="hidden" name="_csrf" value="<%= session.csrf %>"><label><%= L('Adresse du webhook', 'Webhook address') %><input type="password" name="url" autocomplete="off" placeholder="https://discord.com/api/webhooks/…"></label><button><%= L('Enregistrer', 'Save') %></button> <% if (webhook) { %><button class="quiet" name="action" value="remove"><%= L('Retirer', 'Remove') %></button><% } %></form>
+<form method="post" action="/g/<%= guildId %>/test-log"><input type="hidden" name="_csrf" value="<%= session.csrf %>"><button class="quiet"><%= L('Envoyer un test', 'Send a test') %></button></form>
+<ul class="rows"><% for (const d of deliveries) { %><li><span><%= d.target === 'webhook' ? 'Webhook' : L('Salon', 'Channel') %></span><span><%= d.error ?? L('Dernier envoi réussi', 'Last delivery worked') %></span></li><% } %></ul></section>
+<section class="sheet"><h2><%= L('Signalements et contestations', 'Reports and appeals') %></h2><% if (!tickets.length) { %><p><%= L('Rien à traiter.', 'Nothing to handle.') %></p><% } %>
+<% for (const k of tickets) { %><article class="ticket"><strong><%= k.kind === 'report' ? L('Signalement', 'Report') + ' · n° ' + (k.number ?? '?') : L('Contestation', 'Appeal') %></strong><p><%= k.text %></p><% if (k.reason) { %><p><em><%= k.reason %></em></p><% } %><form method="post" action="/g/<%= guildId %>/tickets/<%= k.id %>"><input type="hidden" name="_csrf" value="<%= session.csrf %>"><% if (k.kind === 'appeal') { %><button name="action" value="accept"><%= L('Lever le blocage', 'Lift the block') %></button> <% } %><button class="quiet" name="action" value="close"><%= L('Classer', 'Close') %></button></form></article><% } %></section>
+<section class="sheet"><h2><%= L('Sauvegarde et historique', 'Backup and history') %></h2><p><a href="/g/<%= guildId %>/export"><%= L('Exporter les réglages', 'Export settings') %></a> · <%= L('sans webhook ni membres exemptés', 'without webhook or exempt members') %></p>
+<form method="post" action="/g/<%= guildId %>/import"><input type="hidden" name="_csrf" value="<%= session.csrf %>"><label><%= L('Coller un export', 'Paste an export') %><textarea name="json" rows="3" required></textarea></label><button class="quiet"><%= L('Importer', 'Import') %></button></form>
+<ul class="rows"><% for (const h of history) { %><li><span><%= h.fields %></span><span><%= h.actor_id %> · <%= new Date(h.at).toLocaleString(s.locale) %></span></li><% } %></ul></section>
+<%- include('_end') %>

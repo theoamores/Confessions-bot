@@ -1,0 +1,60 @@
+# Murmure
+
+Bot Discord de confessions anonymes, avec dashboard web. Toutes les fonctions sont ouvertes.
+
+## Installation
+
+Il faut Node.js 24 ou plus récent.
+
+1. Crée une application sur <https://discord.com/developers/applications>.
+2. Dans **Bot**, génère le token. Aucun « Privileged Intent » n'est nécessaire.
+3. Dans **OAuth2**, copie l'identifiant et le secret client, puis ajoute la redirection `http://localhost:3000/callback`.
+4. Dans ce dossier :
+
+   ```sh
+   npm install
+   cp .env.example .env
+   chmod 600 .env
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+
+5. Remplis `.env`. La valeur affichée par la dernière commande va dans `MURMURE_KEY`.
+
+## Lancement
+
+Dans deux terminaux :
+
+```sh
+npm run bot
+npm run web
+```
+
+Ouvre <http://localhost:3000>, invite Murmure, puis suis l'**Assistant**.
+
+## Logs
+
+Dans **Journal** :
+- choisis un salon, un webhook, ou les deux ;
+- coche les informations à afficher (auteur, identifiant, texte…) ;
+- ajoute les rôles et les membres qui ne doivent jamais être identifiés ;
+- vérifie avec **Envoyer un test**.
+
+Quand l'auteur est visible, le membre en est averti dans le formulaire, avant l'envoi. Un message envoyé sans cet avertissement ne révèle jamais son auteur par la suite.
+
+Le bot doit pouvoir voir les salons de logs et de relecture, et y écrire.
+
+## Hébergement
+
+- Mets l'adresse publique en `https://` dans `BASE_URL`, et ajoute `<BASE_URL>/callback` aux redirections Discord.
+- Place le dashboard derrière un proxy HTTPS (Caddy, Nginx).
+- Le bot et le dashboard doivent partager le même fichier `DATABASE_PATH`, sur la même machine.
+- Sauvegarde `data/` **et** `MURMURE_KEY`, séparément. Sans la clé, les identités et le webhook sont illisibles.
+
+La personne qui héberge Murmure détient la clé et peut techniquement retrouver un auteur.
+
+## Vérification
+
+```sh
+npm run check
+npm test
+```

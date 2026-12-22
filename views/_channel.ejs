@@ -1,0 +1,1 @@
+<label><%= text %><select name="<%= name %>"><option value=""><%= L('Aucun', 'None') %></option><% for (const c of guild.channels) { %><option value="<%= c.id %>" <%= s[name] === c.id ? 'selected' : '' %>>#<%= c.name %></option><% } %></select></label>

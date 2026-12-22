@@ -1,0 +1,11 @@
+<%- include('_top', { title: L('Publier', 'Publish') }) %>
+<h1><%= L('Où et quoi publier', 'Where and what to publish') %></h1>
+<dl class="figures"><% for (const [k, fr, en] of [['confession','Murmures','Murmurs'],['reply','Échos','Echoes'],['poll','Sondages','Polls']]) { const r = stats.find((x) => x.kind === k); %><div><dt><%= L(fr, en) %></dt><dd><%= r?.total ?? 0 %></dd><small><%= r?.week ?? 0 %> <%= L('en 7 jours', 'in 7 days') %></small></div><% } %></dl>
+<%- include('_scope') %><%- include('_open') %>
+<section class="sheet"><h2><%= L('Ce qui est ouvert', 'What is open') %></h2>
+<%- include('_flag', { name: 'confessions', text: L('Murmures et échos', 'Murmurs and echoes') }) %><%- include('_flag', { name: 'polls', text: L('Sondages', 'Polls') }) %><%- include('_flag', { name: 'attachments', text: L('Images et fichiers', 'Images and files') }) %></section>
+<% if (!channel) { %><section class="sheet"><h2><%= L('Salons', 'Channels') %></h2><%- include('_picks', { name: 'channels', text: L('Salons où l’on peut murmurer', 'Channels open to murmurs'), items: guild.channels }) %>
+<%- include('_flag', { name: 'advanced', text: L('Régler chaque salon séparément', 'Set each channel separately') }) %>
+<label><%= L('Langue', 'Language') %><select name="locale"><option value="fr" <%= s.locale === 'fr' ? 'selected' : '' %>>Français</option><option value="en" <%= s.locale === 'en' ? 'selected' : '' %>>English</option></select></label></section><% } %>
+<button><%= L('Enregistrer', 'Save') %></button></form>
+<%- include('_end') %>

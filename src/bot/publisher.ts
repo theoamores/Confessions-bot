@@ -1,0 +1,101 @@
+import { randomInt } from 'node:crypto';
+import type { Attachment, Entries, Entry, EntryBody, NewEntry, PollBody } from '../core/entries.ts';
+import { runExclusive } from '../core/queue.ts';
+import type { ButtonStyle, GuildSettings } from '../core/settings.ts';
+
+export interface OutButton { action: 'confess' | 'poll' | 'reply'; label: string; style: ButtonStyle }
+export interface OutMessage { entryId: number; title: string; text: string; footer: string; color: number; files: Attachment[]; poll?: EntryBody['poll']; buttons: OutButton[] }
+export interface Gateway {
+  send(channelId: string, message: OutMessage): Promise<string>;
+  setButtons(channelId: string, messageId: string, buttons: OutButton[]): Promise<void>;
+  openThread(channelId: string, messageId: string, name: string): Promise<string>;
+  remove(channelId: string, messageId: string): Promise<void>;
+}
+export interface Published { id: number; number: number; channelId: string; messageId: string }
+export interface PublisherDeps { entries: Entries; gateway: Gateway; settings(guildId: string, channelId: string): GuildSettings; openPoll?(entryId: number, poll: PollBody): void }
+
+const paint = (color: string) => (color ? Number.parseInt(color.slice(1), 16) : randomInt(0x1000000));
+
+export function channelButtons(s: GuildSettings): OutButton[] {
+  const all: OutButton[] = [
+    ...(s.confessions ? [{ action: 'confess', label: s.confessLabel, style: s.confessStyle } as const] : []),
+    ...(s.polls ? [{ action: 'poll', label: s.pollLabel, style: s.pollStyle } as const] : []),
+    ...(s.confessions ? [{ action: 'reply', label: s.replyLabel, style: s.replyStyle } as const] : []),
+  ];
+  return all.filter((b) => b.label.trim());
+}
+
+export function createPublisher({ entries, gateway, settings, openPoll }: PublisherDeps) {
+  async function post(id: number, entry: Pick<Entry, 'guildId' | 'channelId' | 'kind' | 'parentId'>, body: EntryBody): Promise<Published> {
+    const s = settings(entry.guildId, entry.channelId);
+    const number = entries.nextNumber(entry.guildId);
+    const isReply = entry.kind === 'reply';
+    let target = entry.channelId;
+    if (isReply) {
+      const parent = entry.parentId === null ? null : entries.get(entry.parentId);
+      if (!parent?.messageId || parent.status !== 'published') throw new Error('parent-missing');
+      target = parent.threadId ?? (await gateway.openThread(parent.channelId, parent.messageId, `${s.replyTitle} · n° ${parent.number}`));
+      if (!parent.threadId) entries.setThread(parent.id, target);
+    }
+    const buttons = channelButtons(s);
+    if (body.poll) openPoll?.(id, body.poll);
+    const messageId = await gateway.send(target, {
+      entryId: id,
+      title: `${isReply ? s.replyTitle : s.confessionTitle} · n° ${number}`,
+      text: body.text, footer: s.footer, color: paint(s.color), files: body.files, ...(body.poll && { poll: body.poll }),
+      buttons: isReply ? (s.replyOnReplies ? buttons.filter((b) => b.action === 'reply') : []) : buttons,
+    });
+    entries.markPublished(id, entry.guildId, number, messageId);
+    if (!isReply) {
+      const previous = entries.prompt(entry.channelId);
+      entries.setPrompt(entry.channelId, messageId);
+      // L'ancien message a pu être supprimé : la publication reste valable.
+      if (previous) await gateway.setButtons(entry.channelId, previous, []).catch(() => {});
+    }
+    return { id, number, channelId: target, messageId };
+  }
+
+  /** Une réponse à une réponse rejoint le fil de la confession d'origine. */
+  function rootOf(parentId: number): number {
+    let entry = entries.get(parentId);
+    while (entry?.kind === 'reply' && entry.parentId !== null) entry = entries.get(entry.parentId);
+    if (!entry) throw new Error('parent-missing');
+    return entry.id;
+  }
+  const normalize = (entry: NewEntry): NewEntry => (entry.parentId === undefined ? entry : { ...entry, parentId: rootOf(entry.parentId) });
+
+  return {
+    publish(entry: NewEntry, body: EntryBody): Promise<Published> {
+      return runExclusive(entry.guildId, async () => {
+        const clean = normalize(entry);
+        const id = entries.create(clean, 'publishing', null);
+        try { return await post(id, { ...clean, parentId: clean.parentId ?? null }, body); }
+        catch (error) { entries.discard(id); throw error; }
+      });
+    },
+    submitForReview: (entry: NewEntry, body: EntryBody): number => entries.create(normalize(entry), 'pending', body),
+    /** `files` : pièces jointes relues sur le message de validation, car les liens Discord expirent. */
+    async approve(id: number, files?: Attachment[]): Promise<Published | null> {
+      const entry = entries.get(id);
+      if (!entry) return null;
+      return runExclusive(entry.guildId, async () => {
+        const body = entries.body(id);
+        if (!body || !entries.move(id, 'pending', 'publishing')) return null;
+        try { return await post(id, entry, files ? { ...body, files } : body); }
+        catch (error) { entries.move(id, 'publishing', 'pending'); throw error; }
+      });
+    },
+    reject(id: number): boolean {
+      const done = entries.move(id, 'pending', 'rejected');
+      if (done) entries.forgetBody(id);
+      return done;
+    },
+    async remove(id: number): Promise<boolean> {
+      const entry = entries.get(id);
+      if (!entry?.messageId || entry.status !== 'published') return false;
+      const parent = entry.kind === 'reply' && entry.parentId !== null ? entries.get(entry.parentId) : null;
+      await gateway.remove(parent?.threadId ?? entry.channelId, entry.messageId);
+      return entries.move(id, 'published', 'removed');
+    },
+  };
+}

@@ -1,0 +1,1 @@
+<fieldset class="picks"><legend><%= text %></legend><div><% for (const o of items) { %><label><input type="checkbox" name="<%= name %>" value="<%= o.id %>" <%= s[name].includes(o.id) ? 'checked' : '' %>><span><%= o.name %></span></label><% } %></div></fieldset>

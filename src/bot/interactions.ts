@@ -1,0 +1,304 @@
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, PermissionFlagsBits, type ButtonInteraction, type ChatInputCommandInteraction, type Client, type GuildMember, type Interaction, type ModalSubmitInteraction, type StringSelectMenuInteraction } from 'discord.js';
+import type { DatabaseSync } from 'node:sqlite';
+import { addBlock, clearBlocks, isBlocked, listBlocks, removeBlock } from '../core/blocks.ts';
+import { checkSubmission } from '../core/checks.ts';
+import type { Vault } from '../core/crypto.ts';
+import type { Entries, Entry, EntryBody, EntryKind } from '../core/entries.ts';
+import type { SendLog } from '../core/log-sender.ts';
+import { isExempt, willIdentify, type Author, type LogEvent } from '../core/logs.ts';
+import { parseChoices, type Polls } from '../core/polls.ts';
+import { runExclusive } from '../core/queue.ts';
+import { getSettings, saveSettings, type GuildSettings } from '../core/settings.ts';
+import { t, type TextKey } from '../core/texts.ts';
+import { resolveCommand } from './commands.ts';
+import { readFormId, rejectForm, submissionForm } from './forms.ts';
+import { refreshPoll, relative, textChannel } from './gateway.ts';
+import type { createPublisher } from './publisher.ts';
+
+export interface BotDeps { client: Client; db: DatabaseSync; vault: Vault; entries: Entries; polls: Polls; publisher: ReturnType<typeof createPublisher>; sendLog: SendLog; baseUrl: string }
+type Repliable = ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'> | ModalSubmitInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
+const QUIET = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
+const STAFF = [PermissionFlagsBits.KickMembers, PermissionFlagsBits.BanMembers, PermissionFlagsBits.ManageGuild];
+const isStaff = (m: GuildMember) => STAFF.some((p) => m.permissions.has(p));
+const roles = (m: GuildMember) => [...m.roles.cache.keys()].filter((id) => id !== m.guild.id);
+const who = (m: GuildMember) => ({ id: m.id, roleIds: roles(m) });
+const asAuthor = (m: GuildMember): Author => ({ ...who(m), name: m.user.tag, avatarUrl: m.displayAvatarURL(), createdAt: m.user.createdTimestamp, joinedAt: m.joinedTimestamp });
+const messageUrl = (g: string, c: string, m: string) => `https://discord.com/channels/${g}/${c}/${m}`;
+
+export function createHandler(deps: BotDeps) {
+  const { client, db, vault, entries, polls, publisher, sendLog } = deps;
+  const settingsFor = (guildId: string, channelId = '') => getSettings(db, guildId, channelId);
+  const say = (i: Repliable, s: GuildSettings, key: TextKey, values: Record<string, string | number> = {}) => {
+    const content = t(s.locale, key, values);
+    return i.deferred ? i.editReply({ content, allowedMentions: { parse: [] } }) : i.reply({ content, ...QUIET });
+  };
+  const log = (guildId: string, event: LogEvent, s: GuildSettings) => void sendLog(guildId, event, s).catch(() => {});
+
+  function find(guildId: string, raw: string): Entry | null {
+    const number = /^#?(\d{1,9})$/.exec(raw.trim());
+    if (number) return entries.byNumber(guildId, Number(number[1]));
+    const link = /\/channels\/(\d+)\/\d+\/(\d+)\/?$/.exec(raw.trim());
+    return link && link[1] === guildId ? entries.byMessage(guildId, link[2]!) : null;
+  }
+  function rootChannel(entry: Entry): string {
+    let e = entry;
+    while (e.kind === 'reply' && e.parentId !== null) e = entries.get(e.parentId) ?? { ...e, parentId: null };
+    return e.channelId;
+  }
+  const placeOf = (e: Entry) => (e.kind === 'reply' && e.parentId !== null ? entries.get(e.parentId)?.threadId : null) ?? e.channelId;
+
+  async function openForm(i: ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'>, kind: EntryKind, parent?: Entry | null) {
+    const guild = settingsFor(i.guildId);
+    let channelId: string;
+    if (kind === 'reply') {
+      if (!parent || parent.status !== 'published') return say(i, guild, 'no.entry');
+      channelId = rootChannel(parent);
+    } else {
+      if (!guild.channels.length) return say(i, guild, 'no.channel');
+      const asked = i.isButton() ? i.channelId : i.options.getChannel('channel')?.id;
+      const pick = asked ?? (guild.channels.includes(i.channelId) ? i.channelId : guild.channels.length === 1 ? guild.channels[0] : undefined);
+      if (!pick || !guild.channels.includes(pick)) return say(i, guild, 'no.pick', { list: guild.channels.map((c) => `<#${c}>`).join(' ').slice(0, 1800) });
+      channelId = pick;
+    }
+    const s = settingsFor(i.guildId, channelId);
+    if (!(kind === 'poll' ? s.polls : s.confessions)) return say(i, s, 'no.disabled');
+    return i.showModal(submissionForm({ kind, target: kind === 'reply' ? String(parent!.id) : channelId, identified: willIdentify(who(i.member), s) }, s.locale, s.attachments));
+  }
+
+  async function submit(i: ModalSubmitInteraction<'cached'>, ref: NonNullable<ReturnType<typeof readFormId>>) {
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const parent = ref.kind === 'reply' ? entries.get(Number(ref.target)) : null;
+    if (ref.kind === 'reply' && (!parent || parent.guildId !== i.guildId || parent.status !== 'published')) return say(i, settingsFor(i.guildId), 'no.entry');
+    const channelId = parent ? rootChannel(parent) : ref.target;
+    const s = settingsFor(i.guildId, channelId);
+    if (!s.channels.includes(channelId)) return say(i, s, 'no.channel');
+    // Le membre a accepté un avertissement précis : s'il n'est plus exact, on ne publie pas.
+    const identified = willIdentify(who(i.member), s);
+    if (identified && !ref.identified) return say(i, s, 'no.changed');
+
+    const text = i.fields.getTextInputValue('text');
+    const file = ref.kind === 'poll' ? undefined : i.fields.fields.has('file') ? i.fields.getUploadedFiles('file')?.first() : undefined;
+    let poll: EntryBody['poll'];
+    if (ref.kind === 'poll') {
+      const choices = parseChoices(i.fields.getTextInputValue('choices'));
+      const hours = Number(i.fields.getTextInputValue('hours'));
+      const options = i.fields.getStringSelectValues('options');
+      if (!choices) return say(i, s, 'no.choices');
+      if (!Number.isInteger(hours) || hours < 1 || hours > 768) return say(i, s, 'no.hours');
+      poll = { choices, hours, multiple: options.includes('multiple'), hidden: options.includes('hidden') };
+    }
+    const print = vault.fingerprint(i.guildId, i.user.id);
+    const check = checkSubmission({
+      kind: ref.kind, text: poll ? [text, ...poll.choices].join('\n') : text, hasAttachment: Boolean(file), roleIds: roles(i.member), accountCreatedAt: i.user.createdTimestamp,
+      lastSubmissionAt: entries.lastSubmissionAt(i.guildId, i.user.id), blocked: isBlocked(db, i.guildId, print), now: Date.now(),
+    }, s);
+    const author = identified ? { author: asAuthor(i.member) } : {};
+    const event = { ...author, text, channelId, ...(file && { attachments: [file.url] }) };
+    if (!check.ok) {
+      if (check.reason === 'filter') log(i.guildId, { name: 'filter', ...event }, s);
+      return say(i, s, `no.${check.reason}`, { when: check.retryAt ? relative(check.retryAt) : '' });
+    }
+    if (check.filtered) log(i.guildId, { name: 'filter', ...event }, s);
+    // Le filtre a relu question et choix ensemble : on les sépare à nouveau.
+    const lines = check.text.split('\n');
+    const cleanText = poll ? lines.slice(0, lines.length - poll.choices.length).join('\n') : check.text;
+    if (poll) poll = { ...poll, choices: lines.slice(-poll.choices.length).map((c, n, all) => (all.indexOf(c) === n ? c : `${c.slice(0, 50)} (${n + 1})`)) };
+    const body: EntryBody = { text: cleanText, files: file ? [{ url: file.url, name: file.name }] : [], ...(poll && { poll }) };
+    const entry = { guildId: i.guildId, channelId, kind: ref.kind, authorId: i.user.id, identified, ...(parent && { parentId: parent.id }) };
+
+    if (check.needsReview) {
+      if (!s.reviewChannel) return say(i, s, 'no.filter');
+      const id = publisher.submitForReview(entry, body);
+      try { await sendReview(id, body, s, channelId, identified && !s.reviewAnonymous && !isExempt(who(i.member), s) ? i.user.id : null); }
+      catch (error) { entries.discard(id); throw error; }
+      return say(i, s, 'sent.review');
+    }
+    const done = await publisher.publish(entry, body);
+    const link = messageUrl(i.guildId, done.channelId, done.messageId);
+    log(i.guildId, { name: ref.kind, number: done.number, ...event, text: cleanText, link }, s);
+    return say(i, s, 'sent.published', { link });
+  }
+
+  async function sendReview(id: number, body: EntryBody, s: GuildSettings, channelId: string, authorId: string | null) {
+    const embed = new EmbedBuilder().setTitle(t(s.locale, 'review.title')).setColor(0xc98a2b).addFields({ name: t(s.locale, 'field.channel'), value: `<#${channelId}>` });
+    if (body.text) embed.setDescription(body.text);
+    if (body.poll) embed.addFields({ name: t(s.locale, 'form.options'), value: body.poll.choices.join('\n') });
+    if (authorId) embed.addFields({ name: t(s.locale, 'field.mention'), value: `<@${authorId}>` });
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`accept:${id}`).setLabel(t(s.locale, 'review.approve')).setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`decline:${id}`).setLabel(t(s.locale, 'review.reject')).setStyle(ButtonStyle.Secondary));
+    await (await textChannel(client, s.reviewChannel)).send({ embeds: [embed], components: [row], files: body.files.map((f) => ({ attachment: f.url, name: f.name })), allowedMentions: { parse: [] } });
+  }
+
+  /** L'auteur n'est joint au log que s'il a été averti avant l'envoi, et s'il n'est pas exempté depuis. */
+  async function authorOf(entry: Entry): Promise<{ author?: Author }> {
+    if (!entry.identified) return {};
+    const guild = client.guilds.cache.get(entry.guildId);
+    const member = await guild?.members.fetch(entries.authorId(entry.id)).catch(() => null);
+    return member ? { author: asAuthor(member) } : {};
+  }
+
+  async function accept(i: ButtonInteraction<'cached'>, id: number) {
+    const entry = entries.get(id);
+    const s = settingsFor(i.guildId, entry?.channelId);
+    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!entry || entry.guildId !== i.guildId) return say(i, s, 'no.entry');
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const body = entries.body(id);
+    const files = [...i.message.attachments.values()].map((a) => ({ url: a.url, name: a.name }));
+    const done = await publisher.approve(id, files);
+    if (!done) return say(i, s, 'review.done');
+    const link = messageUrl(i.guildId, done.channelId, done.messageId);
+    const line = t(s.locale, 'review.approved', { who: `<@${i.user.id}>`, link });
+    await i.message.edit({ content: line, components: [], allowedMentions: { parse: [] } }).catch(() => {});
+    log(i.guildId, { name: 'approved', number: done.number, ...(await authorOf(entry)), text: body?.text ?? '', attachments: files.map((f) => f.url), channelId: entry.channelId, link, moderatorId: i.user.id }, s);
+    return say(i, s, 'sent.published', { link });
+  }
+
+  async function refuse(i: ModalSubmitInteraction<'cached'>, id: number) {
+    const entry = entries.get(id);
+    const s = settingsFor(i.guildId, entry?.channelId);
+    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!entry || entry.guildId !== i.guildId) return say(i, s, 'no.entry');
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const reason = i.fields.getTextInputValue('reason').trim();
+    const text = entries.body(id)?.text ?? '';
+    if (!publisher.reject(id)) return say(i, s, 'review.done');
+    const line = t(s.locale, 'review.rejected', { who: `<@${i.user.id}>` });
+    await i.message?.edit({ content: line, components: [], allowedMentions: { parse: [] } }).catch(() => {});
+    const dm = [t(s.locale, 'dm.rejected', { guild: i.guild.name }), reason && t(s.locale, 'dm.reason', { reason })].filter(Boolean).join('\n');
+    await client.users.send(entries.authorId(id), { content: dm, allowedMentions: { parse: [] } }).catch(() => {});
+    log(i.guildId, { name: 'rejected', ...(await authorOf(entry)), text, channelId: entry.channelId, moderatorId: i.user.id, ...(reason && { detail: reason }) }, s);
+    return i.editReply({ content: line, allowedMentions: { parse: [] } });
+  }
+
+  async function vote(i: StringSelectMenuInteraction<'cached'>, id: number) {
+    const entry = entries.get(id);
+    const s = settingsFor(i.guildId, entry?.channelId);
+    if (!entry || entry.guildId !== i.guildId || !polls.vote(id, vault.fingerprint(i.guildId, i.user.id), i.values.map(Number))) return say(i, s, 'no.vote');
+    await say(i, s, 'poll.thanks');
+    await runExclusive(`poll:${id}`, async () => { const state = polls.state(id); if (state && !state.closed) await refreshPoll(i.message, state, s.locale); });
+  }
+
+  async function command(i: ChatInputCommandInteraction<'cached'>) {
+    const s = settingsFor(i.guildId);
+    const name = resolveCommand(i.commandName, s);
+    const linked = () => find(i.guildId, i.options.getString('link', true));
+    const print = (id: string) => vault.fingerprint(i.guildId, id);
+    switch (name) {
+      case 'confess': return openForm(i, 'confession');
+      case 'poll': return openForm(i, 'poll');
+      case 'reply': return openForm(i, 'reply', linked());
+      case 'help': return say(i, s, 'help');
+      case 'checklogs': {
+        const spots = [s, ...s.channels.map((c) => settingsFor(i.guildId, c))];
+        const seen = spots.some((x) => willIdentify(who(i.member), x));
+        return say(i, s, seen ? 'logs.identified' : isExempt(who(i.member), s) ? 'logs.exempt' : 'logs.off');
+      }
+      case 'delete': {
+        const entry = linked();
+        if (!entry) return say(i, s, 'no.entry');
+        if (entry.authorPrint !== print(i.user.id)) return say(i, s, 'no.author');
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const ok = await publisher.remove(entry.id);
+        if (ok) log(i.guildId, { name: 'removed', number: entry.number!, channelId: entry.channelId, ...(await authorOf(entry)) }, settingsFor(i.guildId, entry.channelId));
+        return say(i, s, ok ? 'ok.deleted' : 'no.entry');
+      }
+      case 'report': {
+        const entry = linked();
+        if (!entry || entry.status !== 'published') return say(i, s, 'no.entry');
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const place = placeOf(entry);
+        const message = await (await textChannel(client, place)).messages.fetch(entry.messageId!).catch(() => null);
+        const text = message?.embeds[0]?.description ?? '';
+        const reason = i.options.getString('reason') ?? '';
+        db.prepare("INSERT INTO tickets (guild_id, kind, entry_id, author_print, body_sealed, created_at) VALUES (?, 'report', ?, ?, ?, ?)").run(i.guildId, entry.id, print(i.user.id), vault.seal(JSON.stringify({ text, reason })), Date.now());
+        log(i.guildId, { name: 'report', number: entry.number!, text, channelId: entry.channelId, link: messageUrl(i.guildId, place, entry.messageId!), ...(reason && { detail: reason }) }, s);
+        return say(i, s, 'ok.reported');
+      }
+      case 'appeal': {
+        if (!isBlocked(db, i.guildId, print(i.user.id))) return say(i, s, 'no.notblocked');
+        db.prepare("DELETE FROM tickets WHERE guild_id = ? AND kind = 'appeal' AND author_print = ? AND status = 'open'").run(i.guildId, print(i.user.id));
+        db.prepare("INSERT INTO tickets (guild_id, kind, author_print, body_sealed, created_at) VALUES (?, 'appeal', ?, ?, ?)").run(i.guildId, print(i.user.id), vault.seal(JSON.stringify({ text: i.options.getString('message', true), reason: '' })), Date.now());
+        return say(i, s, 'ok.appeal');
+      }
+      case 'confessban': case 'confessunban': {
+        if (!isStaff(i.member)) return say(i, s, 'no.staff');
+        const sub = i.options.getSubcommand();
+        if (sub === 'list') {
+          const lines = listBlocks(db, i.guildId).map((b) => `• ${b.label}${b.expiresAt ? ` · ${relative(b.expiresAt)}` : ''}${b.reason ? ` · ${b.reason}` : ''}`);
+          return i.reply({ content: lines.join('\n').slice(0, 1900) || t(s.locale, 'blocks.none'), ...QUIET });
+        }
+        const moderator = { name: 'block', moderatorId: i.user.id } as const;
+        if (sub === 'clear') {
+          const n = clearBlocks(db, i.guildId);
+          log(i.guildId, { ...moderator, detail: t(s.locale, 'ok.cleared', { n }) }, s);
+          return say(i, s, 'ok.cleared', { n });
+        }
+        const user = sub === 'user' ? i.options.getUser('user', true) : null;
+        const entry = user ? null : linked();
+        if (!user && !entry) return say(i, s, 'no.entry');
+        const fingerprint = user ? print(user.id) : entry!.authorPrint;
+        const subject = user ? { detail: `<@${user.id}>` } : { number: entry!.number ?? 0 };
+        if (name === 'confessunban') {
+          // Même réponse dans tous les cas : dire « pas bloqué » aiderait à deviner un auteur.
+          removeBlock(db, i.guildId, { fingerprint });
+          log(i.guildId, { ...moderator, ...subject }, s);
+          return say(i, s, 'ok.unblocked');
+        }
+        const days = i.options.getInteger('days');
+        const reason = i.options.getString('reason');
+        addBlock(db, i.guildId, { fingerprint, ...(user ? { userId: user.id } : { entryNumber: entry!.number ?? 0 }), ...(reason && { reason }), ...(days && { expiresAt: Date.now() + days * 86_400_000 }) });
+        log(i.guildId, { ...moderator, ...subject }, s);
+        return say(i, s, 'ok.blocked');
+      }
+      case 'config': {
+        if (!i.member.permissions.has(PermissionFlagsBits.ManageGuild)) return say(i, s, 'no.staff');
+        const sub = i.options.getSubcommand();
+        const none = t(s.locale, 'word.none');
+        if (sub === 'show') return say(i, s, 'config.show', {
+          channels: s.channels.map((c) => `<#${c}>`).join(' ').slice(0, 1500) || none, review: s.reviewChannel ? `<#${s.reviewChannel}>` : none,
+          logs: [s.logChannel && `<#${s.logChannel}>`, s.logWebhookSealed && t(s.locale, 'word.webhook')].filter(Boolean).join(' + ') || none, url: `${deps.baseUrl}/g/${i.guildId}`,
+        });
+        const channel = i.options.getChannel('channel')?.id ?? '';
+        const anonymous = i.options.getBoolean('anonymous');
+        const patch: Partial<GuildSettings> = sub === 'channel-add' ? { channels: [...new Set([...s.channels, channel])] }
+          : sub === 'channel-remove' ? { channels: s.channels.filter((c) => c !== channel) }
+          : sub === 'review' ? { reviewChannel: channel, ...(anonymous !== null && { reviewAnonymous: anonymous }) } : { logChannel: channel };
+        const next = saveSettings(db, i.guildId, patch, i.user.id);
+        log(i.guildId, { name: 'settings', moderatorId: i.user.id, detail: `/config ${sub}` }, next);
+        return say(i, next, 'ok.saved');
+      }
+    }
+  }
+
+  async function route(i: Interaction<'cached'>): Promise<unknown> {
+    if (i.isChatInputCommand()) return command(i);
+    if (i.isStringSelectMenu() && i.customId.startsWith('vote:')) return vote(i, Number(i.customId.slice(5)));
+    if (i.isModalSubmit()) {
+      const ref = readFormId(i.customId);
+      if (ref) return runExclusive(`send:${i.guildId}:${i.user.id}`, () => submit(i, ref) as Promise<unknown>);
+      if (i.customId.startsWith('refuse:')) return refuse(i, Number(i.customId.slice(7)));
+    }
+    if (i.isButton()) {
+      const [action, arg] = i.customId.split(':');
+      if (action === 'open') return openForm(i, arg === 'poll' ? 'poll' : arg === 'reply' ? 'reply' : 'confession', arg === 'reply' ? entries.byMessage(i.guildId, i.message.id) : undefined);
+      if (action === 'accept') return accept(i, Number(arg));
+      if (action === 'decline') return isStaff(i.member) ? i.showModal(rejectForm(Number(arg), settingsFor(i.guildId).locale)) : say(i, settingsFor(i.guildId), 'no.staff');
+    }
+  }
+
+  return async function handle(i: Interaction): Promise<void> {
+    if (!i.inCachedGuild()) return;
+    try { await route(i); }
+    catch (error) {
+      const code = (error as { code?: unknown }).code;
+      // Jamais le message d'erreur complet : il peut contenir le texte envoyé.
+      console.error('Interaction en échec', { type: i.type, code: code ?? (error as Error).name });
+      if (!i.isRepliable()) return;
+      const s = settingsFor(i.guildId);
+      const content = t(s.locale, [10003, 50001, 50013].includes(Number(code)) ? 'no.send' : 'no.error');
+      await (i.deferred || i.replied ? i.followUp({ content, ...QUIET }) : i.reply({ content, ...QUIET })).catch(() => {});
+    }
+  };
+}

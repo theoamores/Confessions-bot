@@ -1,0 +1,10 @@
+<%- include('_top', { title: 'Accueil' }) %>
+<% if (!session) { %>
+<section class="sheet narrow"><h1>Ce qui se dit tout bas.</h1><p>Règle les murmures de tes serveurs : où ils paraissent, qui les relit, ce que l’équipe peut voir.</p><p><a class="button" href="/login">Entrer avec Discord</a></p></section>
+<% } else { %>
+<h1>Tes serveurs</h1>
+<ul class="servers"><% for (const g of session.guilds) { %><li><a href="/g/<%= g.id %>/publier"><%= g.name %></a></li><% } %></ul>
+<% if (!session.guilds.length) { %><p>Aucun serveur que tu puisses gérer.</p><% } %>
+<p><a href="<%= invite %>">Inviter Murmure sur un serveur</a></p>
+<% } %>
+<%- include('_end') %>

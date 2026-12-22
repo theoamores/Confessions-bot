@@ -1,0 +1,27 @@
+{
+  "name": "murmure",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "bot": "node --env-file=.env src/bot/index.ts",
+    "web": "node --env-file=.env src/web/index.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "ejs": "^7.0.2",
+    "express": "^5.3.0",
+    "re2js": "^2.12.0"
+  },
+  "devDependencies": {
+    "@types/ejs": "^3.1.5",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

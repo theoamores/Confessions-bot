@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="<%= locals.s?.locale ?? 'fr' %>">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title><%= title %> · Murmure</title>
+<link rel="stylesheet" href="/static/murmure.css"><script src="/static/preview.js" defer></script>
+</head>
+<body>
+<header class="masthead">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 20c5 0 5-8 10-8s5 8 12 8"/><path d="M9 26c4 0 4-5 7-5s3 5 7 5"/></svg>Murmure</a>
+  <% if (locals.guild) { %><span class="where"><%= guild.name %></span><% } %>
+  <% if (locals.session) { %><form method="post" action="/logout"><input type="hidden" name="_csrf" value="<%= session.csrf %>"><button class="quiet"><%= locals.s?.locale === 'en' ? 'Sign out' : 'Se déconnecter' %></button></form><% } %>
+</header>
+<% if (locals.guildId) { %>
+<nav class="tabs" aria-label="Espaces">
+  <% for (const [key, fr, en] of [['publier','Publier','Publish'],['proteger','Protéger','Protect'],['personnaliser','Personnaliser','Personalise'],['journal','Journal','Journal'],['assistant','Assistant','Assistant']]) { %>
+  <a href="/g/<%= guildId %>/<%= key %>" <% if (space === key) { %>aria-current="page"<% } %>><%= L(fr, en) %></a>
+  <% } %>
+</nav>
+<% } %>
+<main>
+<% if (locals.flash) { %><p class="flash <%= flash.ok ? 'good' : 'bad' %>" role="status"><%= flash.text %></p><% } %>
