@@ -1,4 +1,5 @@
 export interface GuildCard { id: string; name: string; icon: string | null }
+export interface BotGuild extends GuildCard { members: number }
 export interface GuildInfo { name: string; channels: { id: string; name: string }[]; roles: { id: string; name: string }[] }
 export interface ProfilePatch { nick?: string | null; bio?: string | null; avatar?: string | null; banner?: string | null }
 export interface DiscordApi {
@@ -7,6 +8,11 @@ export interface DiscordApi {
   canManage(guildId: string, userId: string): Promise<boolean>;
   guild(guildId: string): Promise<GuildInfo>;
   updateProfile(guildId: string, patch: ProfilePatch): Promise<void>;
+  /** Serveurs où le bot est présent. */
+  botGuilds(): Promise<BotGuild[]>;
+  /** Propriétaire de l'application Discord, ou membres de son équipe. */
+  developers(): Promise<string[]>;
+  leave(guildId: string): Promise<void>;
 }
 const API = 'https://discord.com/api/v10';
 const MANAGE = 0x20n | 0x8n;
@@ -15,8 +21,37 @@ export function createDiscordApi(c: { token: string; clientId: string; clientSec
   async function call<T>(path: string, init: RequestInit = {}, authorization = `Bot ${c.token}`): Promise<T> {
     const res = await fetch(API + path, { ...init, signal: AbortSignal.timeout(10_000), headers: { ...(authorization && { authorization }), ...init.headers } });
     if (!res.ok) { await res.body?.cancel(); throw Object.assign(new Error('discord'), { status: res.status }); }
-    return (await res.json()) as T;
+    return (res.status === 204 ? undefined : await res.json()) as T;
   }
+  /** Garde une réponse quelques instants ; une erreur n'est jamais gardée. */
+  function remember<T>(ms: number, load: () => Promise<T>) {
+    let kept: { at: number; value: Promise<T> } | null = null;
+    return {
+      get(): Promise<T> {
+        if (!kept || Date.now() - kept.at > ms) {
+          const mine = { at: Date.now(), value: load() };
+          kept = mine;
+          mine.value.catch(() => { if (kept === mine) kept = null; });
+        }
+        return kept.value;
+      },
+      forget: () => { kept = null; },
+    };
+  }
+  const guildList = remember(20_000, async () => {
+    const all: BotGuild[] = [];
+    for (let after = '0'; ;) {
+      const page = await call<(GuildCard & { approximate_member_count?: number })[]>(`/users/@me/guilds?with_counts=true&limit=200&after=${after}`);
+      all.push(...page.map((g) => ({ id: g.id, name: g.name, icon: g.icon, members: g.approximate_member_count ?? 0 })));
+      if (page.length < 200) return all;
+      after = page.at(-1)!.id;
+    }
+  });
+  const owners = remember(300_000, async () => {
+    const app = await call<{ owner?: { id: string }; team?: { members: { membership_state: number; role?: string; user: { id: string } }[] } | null }>('/applications/@me');
+    if (app.team) return app.team.members.filter((m) => m.membership_state === 2 && m.role !== 'read_only').map((m) => m.user.id);
+    return app.owner ? [app.owner.id] : [];
+  });
   type Role = { id: string; name: string; permissions: string; position: number; managed: boolean };
   return {
     async login(code) {
@@ -38,6 +73,9 @@ export function createDiscordApi(c: { token: string; clientId: string; clientSec
         throw error;
       }
     },
+    botGuilds: () => guildList.get(),
+    developers: () => owners.get(),
+    async leave(guildId) { await call(`/users/@me/guilds/${guildId}`, { method: 'DELETE' }); guildList.forget(); },
     async guild(guildId) {
       const [guild, channels] = await Promise.all([call<{ name: string; roles: Role[] }>(`/guilds/${guildId}`), call<{ id: string; name: string; type: number; position: number }[]>(`/guilds/${guildId}/channels`)]);
       return {

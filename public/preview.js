@@ -9,7 +9,7 @@ if (sample) {
       el.dataset.tone = field(`${el.dataset.button}Style`);
     }
     const color = field('color');
-    if (/^#[0-9a-f]{6}$/i.test(color)) sample.style.setProperty('--tint', color); else sample.style.removeProperty('--tint');
+    if (/^#[0-9a-f]{6}$/i.test(color)) sample.style.setProperty('--tone', color); else sample.style.removeProperty('--tone');
   };
   document.addEventListener('input', draw);
   draw();
@@ -24,3 +24,28 @@ for (const input of document.querySelectorAll('[data-image]')) input.addEventLis
   reader.onload = () => { hidden.value = reader.result; };
   reader.readAsDataURL(file);
 });
+// Couleur : le sélecteur remplit le champ texte, et inversement.
+const picker = document.querySelector('[data-color]');
+if (picker) {
+  const text = document.querySelector('[name="color"]');
+  picker.addEventListener('input', () => { text.value = picker.value; text.dispatchEvent(new Event('input', { bubbles: true })); });
+  text.addEventListener('input', () => { if (/^#[0-9a-f]{6}$/i.test(text.value)) picker.value = text.value; });
+}
+const plain = (value) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const narrow = (input, items) => input.addEventListener('input', () => {
+  for (const item of items) item.hidden = !plain(item.textContent).includes(plain(input.value.trim()));
+});
+for (const input of document.querySelectorAll('[data-search]')) narrow(input, document.querySelectorAll(input.dataset.search));
+for (const input of document.querySelectorAll('[data-search-in]')) narrow(input, input.closest('fieldset').querySelectorAll('label'));
+for (const select of document.querySelectorAll('[data-go]')) select.addEventListener('change', () => select.form.requestSubmit());
+for (const form of document.querySelectorAll('[data-watch]')) {
+  const note = form.querySelector('[data-dirty]');
+  const warn = (event) => event.preventDefault();
+  form.addEventListener('input', (event) => {
+    if (event.target.matches('[data-search-in]') || !note.hidden) return;
+    note.hidden = false;
+    form.classList.add('dirty');
+    addEventListener('beforeunload', warn);
+  });
+  form.addEventListener('submit', () => removeEventListener('beforeunload', warn));
+}

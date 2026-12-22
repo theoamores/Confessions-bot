@@ -1,8 +1,8 @@
 <%- include('_top', { title: 'Assistant' }) %>
-<h1><%= L('Trois choix pour commencer', 'Three choices to begin') %></h1>
-<form method="post" action="/g/<%= guildId %>/assistant"><input type="hidden" name="_csrf" value="<%= session.csrf %>">
-<section class="sheet"><h2>1. <%= L('Où murmurer ?', 'Where to murmur?') %></h2><%- include('_picks', { name: 'channels', text: L('Salons', 'Channels'), items: guild.channels }) %></section>
-<section class="sheet"><h2>2. <%= L('Relire avant de publier ?', 'Review before publishing?') %></h2><%- include('_channel', { name: 'reviewChannel', text: L('Salon de relecture', 'Review channel') }) %><%- include('_flag', { name: 'reviewAnonymous', text: L('Cacher l’auteur à l’équipe', 'Hide the author from staff') }) %></section>
-<section class="sheet"><h2>3. <%= L('Garder une trace ?', 'Keep a record?') %></h2><%- include('_channel', { name: 'logChannel', text: L('Salon de logs', 'Log channel') }) %></section>
-<label class="flag"><input type="checkbox" name="confirm" required><span><%= L('Remplacer ces trois réglages. Les autres ne changent pas.', 'Replace these three settings. The others stay as they are.') %></span></label><button><%= L('Appliquer', 'Apply') %></button></form>
+<div class="heading"><div><h2><%= L('Trois choix et Murmure est prêt', 'Three choices and Murmure is ready') %></h2><p><%= L('Seuls ces trois réglages sont remplacés.', 'Only these three settings are replaced.') %></p></div></div>
+<form method="post" action="/g/<%= guildId %>/assistant"><%- include('_csrf') %><ol class="steps">
+<li class="row"><div class="about"><h2><%= L('Où publier ?', 'Where to publish?') %></h2></div><div class="set"><%- include('_picks', { name: 'channels', text: L('Salons', 'Channels'), items: guild.channels }) %></div></li>
+<li class="row"><div class="about"><h2><%= L('Relire avant ?', 'Review first?') %></h2></div><div class="set"><%- include('_channel', { name: 'reviewChannel', text: L('Salon de relecture', 'Review channel') }) %><%- include('_flag', { name: 'reviewAnonymous', text: L('Cacher l’auteur pendant la relecture', 'Hide the author during review') }) %></div></li>
+<li class="row"><div class="about"><h2><%= L('Garder des logs ?', 'Keep logs?') %></h2></div><div class="set"><%- include('_channel', { name: 'logChannel', text: L('Salon de logs', 'Log channel') }) %></div></li></ol>
+<label class="switch"><input type="checkbox" name="confirm" required><span><%= L('Remplacer les réglages actuels par ces choix', 'Replace the current settings with these choices') %></span></label><button><%= L('Appliquer', 'Apply') %></button></form>
 <%- include('_end') %>

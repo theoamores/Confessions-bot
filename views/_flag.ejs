@@ -1,1 +1,1 @@
-<label class="flag"><input type="checkbox" name="<%= name %>" <%= s[name] ? 'checked' : '' %>><span><%= text %></span></label>
+<label class="switch"><input type="checkbox" name="<%= name %>" <%= s[name] ? 'checked' : '' %>><span><%= text %><% if (locals.help) { %><small><%= help %></small><% } %></span></label>

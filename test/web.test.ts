@@ -5,6 +5,8 @@ import { after, test } from 'node:test';
 import { createVault } from '../src/core/crypto.ts';
 import { openDatabase } from '../src/core/db.ts';
 import { createLogSender } from '../src/core/log-sender.ts';
+import { isBlocked } from '../src/core/blocks.ts';
+import { EVERYWHERE, getState } from '../src/core/state.ts';
 import { getSettings, saveSettings } from '../src/core/settings.ts';
 import { createApp } from '../src/web/app.ts';
 
@@ -12,14 +14,20 @@ const G = '100000000000000001', C = '200000000000000001', R = '40000000000000000
 const db = openDatabase(':memory:');
 const vault = createVault(randomBytes(32));
 let allowed = true;
+let developers: string[] = [];
+const left: string[] = [];
+const G2 = '100000000000000002', G3 = '100000000000000003';
 const posts: string[] = [];
 const app = createApp({
   db, vault, baseUrl: 'http://test', clientId: '1',
   api: {
-    login: async () => ({ id: U, name: 'Test', guilds: [{ id: G, name: '<b>Serveur</b>', icon: null }] }),
+    login: async () => ({ id: U, name: 'Test', guilds: [{ id: G, name: '<b>Serveur</b>', icon: null }, { id: G3, name: 'SansMurmure', icon: null }] }),
     canManage: async (id) => allowed && id === G,
     guild: async () => ({ name: '<script>x</script>', channels: [{ id: C, name: 'secrets' }], roles: [{ id: R, name: 'Équipe' }] }),
     updateProfile: async () => {},
+    botGuilds: async () => [{ id: G, name: '<b>Serveur</b>', icon: null, members: 5 }, { id: G2, name: 'Ailleurs', icon: null, members: 9 }],
+    developers: async () => developers,
+    leave: async (id) => { left.push(id); },
   },
   sendLog: createLogSender({ db, vault, token: 'x', fetch: async (url) => { posts.push(String(url)); return new Response('{}'); } }),
 });
@@ -96,4 +104,34 @@ test('assistant : rien ne change sans confirmation', async () => {
   assert.equal(getSettings(db, G).reviewChannel, C);
   await post(`/g/${G}/assistant`, { _csrf: csrf, channels: C, confirm: 'on' });
   assert.equal(getSettings(db, G).reviewChannel, '');
+});
+test('liste : seulement les serveurs gérés où le bot est présent', async () => {
+  const html = await (await get('/')).text();
+  assert.ok(html.includes(G));
+  assert.ok(!html.includes('Ailleurs') && !html.includes('SansMurmure') && !html.includes('href="/dev"'));
+  assert.equal((await get(`/g/${G2}/publier`)).status, 403);
+  assert.equal((await get('/dev')).status, 403);
+  assert.equal((await post('/dev/state', { _csrf: csrf, paused: 'on' })).status, 403);
+  assert.equal(getState(db).paused, false);
+});
+test('le développeur règle tous les serveurs du bot, et seulement ceux-là', async () => {
+  developers = [U];
+  allowed = false;
+  assert.ok((await (await get('/')).text()).includes('Ailleurs'));
+  const page = await get('/dev');
+  assert.equal(page.status, 200, await page.clone().text());
+  assert.equal((await post(`/g/${G2}/settings/publier`, { _csrf: csrf, channels: C, locale: 'en', polls: 'on' })).status, 303);
+  assert.deepEqual(getSettings(db, G2).channels, [C]);
+  assert.match(await (await get(`/g/${G2}/publier`)).text(), /Open channels/);
+  assert.equal((await get(`/g/${G3}/publier`)).status, 403);
+});
+test('pause, blocage général et départ confirmé par le nom', async () => {
+  await post('/dev/state', { _csrf: csrf, paused: 'on', activity: 'chut', presence: 'dnd' });
+  assert.deepEqual([getState(db).paused, getState(db).activity, getState(db).presence], [true, 'chut', 'dnd']);
+  await post('/dev/block', { _csrf: csrf, user: '500000000000000001' });
+  assert.ok(isBlocked(db, EVERYWHERE, vault.fingerprint(EVERYWHERE, '500000000000000001')));
+  await post('/dev/leave', { _csrf: csrf, guild: G2, confirm: 'ailleur' });
+  assert.deepEqual(left, []);
+  await post('/dev/leave', { _csrf: csrf, guild: G2, confirm: 'Ailleurs' });
+  assert.deepEqual(left, [G2]);
 });

@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   entry_id INTEGER, author_print TEXT NOT NULL, body_sealed TEXT, status TEXT NOT NULL DEFAULT 'open',
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS deliveries (
   guild_id TEXT NOT NULL, target TEXT NOT NULL, error TEXT, at INTEGER NOT NULL,
   PRIMARY KEY (guild_id, target)

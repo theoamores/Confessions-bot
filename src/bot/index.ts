@@ -1,4 +1,4 @@
-import { Client, Events, GatewayIntentBits, type Guild } from 'discord.js';
+import { ActivityType, Client, Events, GatewayIntentBits, type Guild } from 'discord.js';
 import { createVault } from '../core/crypto.ts';
 import { openDatabase } from '../core/db.ts';
 import { createEntries } from '../core/entries.ts';
@@ -6,6 +6,7 @@ import { readKey, requireEnv } from '../core/env.ts';
 import { createLogSender } from '../core/log-sender.ts';
 import { createPolls } from '../core/polls.ts';
 import { getSettings } from '../core/settings.ts';
+import { getState, setState } from '../core/state.ts';
 import { aliasCommands, globalCommands } from './commands.ts';
 import { createGateway, refreshPoll, textChannel } from './gateway.ts';
 import { createHandler } from './interactions.ts';
@@ -38,10 +39,20 @@ async function closePolls(): Promise<void> {
   }
 }
 const warn = (what: string) => (error: unknown) => console.error(what, { code: (error as { code?: unknown } | null)?.code ?? 'inconnu' });
+const startedAt = Date.now();
+let shown = '';
+function syncState(): void {
+  const { activity, presence } = getState(db);
+  const signature = `${presence}:${activity}`;
+  if (signature !== shown) client.user?.setPresence({ status: presence, activities: activity ? [{ name: activity, state: activity, type: ActivityType.Custom }] : [] });
+  shown = signature;
+  setState(db, { heartbeat: { at: Date.now(), ping: Math.max(0, client.ws.ping), startedAt } });
+}
 let busy = false;
 async function tick(): Promise<void> {
   if (busy) return;
   busy = true;
+  try { syncState(); } catch (error) { warn('État non enregistré')(error); }
   for (const guild of client.guilds.cache.values()) await syncAliases(guild).catch(warn('Alias non enregistrés'));
   await closePolls().catch(warn('Sondage non clos'));
   busy = false;

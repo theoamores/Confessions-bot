@@ -31,6 +31,12 @@ npm run web
 
 Ouvre <http://localhost:3000>, invite Murmure, puis suis l'**Assistant**.
 
+## Accès au dashboard
+
+- Un membre voit seulement les serveurs qu'il gère **et** où Murmure est présent.
+- Le propriétaire de l'application Discord (ou les membres de son équipe) est reconnu comme développeur. Il peut régler tous les serveurs et ouvrir la page **Développeur** : pause générale, statut, blocage général, départ d'un serveur.
+- Pour ajouter d'autres développeurs, mets leurs identifiants dans `DEVELOPER_IDS`, séparés par des virgules. Cet accès est total : ne le donne qu'à des personnes de confiance.
+
 ## Logs
 
 Dans **Journal** :

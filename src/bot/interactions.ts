@@ -9,6 +9,7 @@ import { isExempt, willIdentify, type Author, type LogEvent } from '../core/logs
 import { parseChoices, type Polls } from '../core/polls.ts';
 import { runExclusive } from '../core/queue.ts';
 import { getSettings, saveSettings, type GuildSettings } from '../core/settings.ts';
+import { EVERYWHERE, getState } from '../core/state.ts';
 import { t, type TextKey } from '../core/texts.ts';
 import { resolveCommand } from './commands.ts';
 import { readFormId, rejectForm, submissionForm } from './forms.ts';
@@ -34,6 +35,7 @@ export function createHandler(deps: BotDeps) {
   };
   const log = (guildId: string, event: LogEvent, s: GuildSettings) => void sendLog(guildId, event, s).catch(() => {});
 
+  const blockedEverywhere = (userId: string) => isBlocked(db, EVERYWHERE, vault.fingerprint(EVERYWHERE, userId));
   function find(guildId: string, raw: string): Entry | null {
     const number = /^#?(\d{1,9})$/.exec(raw.trim());
     if (number) return entries.byNumber(guildId, Number(number[1]));
@@ -49,6 +51,7 @@ export function createHandler(deps: BotDeps) {
 
   async function openForm(i: ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'>, kind: EntryKind, parent?: Entry | null) {
     const guild = settingsFor(i.guildId);
+    if (getState(db).paused) return say(i, guild, 'no.paused');
     let channelId: string;
     if (kind === 'reply') {
       if (!parent || parent.status !== 'published') return say(i, guild, 'no.entry');
@@ -76,6 +79,8 @@ export function createHandler(deps: BotDeps) {
     const identified = willIdentify(who(i.member), s);
     if (identified && !ref.identified) return say(i, s, 'no.changed');
 
+    if (getState(db).paused) return say(i, s, 'no.paused');
+
     const text = i.fields.getTextInputValue('text');
     const file = ref.kind === 'poll' ? undefined : i.fields.fields.has('file') ? i.fields.getUploadedFiles('file')?.first() : undefined;
     let poll: EntryBody['poll'];
@@ -90,7 +95,7 @@ export function createHandler(deps: BotDeps) {
     const print = vault.fingerprint(i.guildId, i.user.id);
     const check = checkSubmission({
       kind: ref.kind, text: poll ? [text, ...poll.choices].join('\n') : text, hasAttachment: Boolean(file), roleIds: roles(i.member), accountCreatedAt: i.user.createdTimestamp,
-      lastSubmissionAt: entries.lastSubmissionAt(i.guildId, i.user.id), blocked: isBlocked(db, i.guildId, print), now: Date.now(),
+      lastSubmissionAt: entries.lastSubmissionAt(i.guildId, i.user.id), blocked: isBlocked(db, i.guildId, print) || blockedEverywhere(i.user.id), now: Date.now(),
     }, s);
     const author = identified ? { author: asAuthor(i.member) } : {};
     const event = { ...author, text, channelId, ...(file && { attachments: [file.url] }) };
@@ -217,9 +222,12 @@ export function createHandler(deps: BotDeps) {
         return say(i, s, 'ok.reported');
       }
       case 'appeal': {
-        if (!isBlocked(db, i.guildId, print(i.user.id))) return say(i, s, 'no.notblocked');
-        db.prepare("DELETE FROM tickets WHERE guild_id = ? AND kind = 'appeal' AND author_print = ? AND status = 'open'").run(i.guildId, print(i.user.id));
-        db.prepare("INSERT INTO tickets (guild_id, kind, author_print, body_sealed, created_at) VALUES (?, 'appeal', ?, ?, ?)").run(i.guildId, print(i.user.id), vault.seal(JSON.stringify({ text: i.options.getString('message', true), reason: '' })), Date.now());
+        // Un blocage général se conteste auprès du développeur, pas de l'équipe du serveur.
+        const scope = blockedEverywhere(i.user.id) ? EVERYWHERE : i.guildId;
+        const mine = vault.fingerprint(scope, i.user.id);
+        if (!isBlocked(db, scope, mine)) return say(i, s, 'no.notblocked');
+        db.prepare("DELETE FROM tickets WHERE guild_id = ? AND kind = 'appeal' AND author_print = ? AND status = 'open'").run(scope, mine);
+        db.prepare("INSERT INTO tickets (guild_id, kind, author_print, body_sealed, created_at) VALUES (?, 'appeal', ?, ?, ?)").run(scope, mine, vault.seal(JSON.stringify({ text: i.options.getString('message', true), reason: '' })), Date.now());
         return say(i, s, 'ok.appeal');
       }
       case 'confessban': case 'confessunban': {
