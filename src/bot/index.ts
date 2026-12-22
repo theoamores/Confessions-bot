@@ -1,4 +1,4 @@
-import { ActivityType, Client, Team, TeamMemberMembershipState, TeamMemberRole, Events, GatewayIntentBits, type Guild } from 'discord.js';
+import { ActivityType, Client, type PermissionsBitField, Team, TeamMemberMembershipState, TeamMemberRole, Events, GatewayIntentBits, type Guild } from 'discord.js';
 import { createVault } from '../core/crypto.ts';
 import { openDatabase } from '../core/db.ts';
 import { createEntries } from '../core/entries.ts';
@@ -7,7 +7,7 @@ import { createLogSender } from '../core/log-sender.ts';
 import { createPolls } from '../core/polls.ts';
 import { getSettings } from '../core/settings.ts';
 import { getState, setState } from '../core/state.ts';
-import { aliasCommands, contextCommands, globalCommands } from './commands.ts';
+import { aliasCommands, contextCommands, globalCommands, revealTo } from './commands.ts';
 import { createGateway, refreshPoll, textChannel } from './gateway.ts';
 import { createHandler } from './interactions.ts';
 import { createPublisher } from './publisher.ts';
@@ -23,14 +23,30 @@ const publisher = createPublisher({ entries, gateway: createGateway(client, poll
 /** Propriétaire de l'application Discord, membres de son équipe, ou identifiants de DEVELOPER_IDS. */
 const extraDevelopers = (process.env.DEVELOPER_IDS ?? '').split(/[\s,]+/).filter(Boolean);
 let owners: { at: number; ids: string[] } | null = null;
-async function isDeveloper(userId: string): Promise<boolean> {
-  if (extraDevelopers.includes(userId)) return true;
+async function developerIds(): Promise<string[]> {
   if (!owners || Date.now() - owners.at > 300_000) {
     const { owner } = await client.application!.fetch();
     const ids = owner instanceof Team ? owner.members.filter((m) => m.membershipState === TeamMemberMembershipState.Accepted && m.role !== TeamMemberRole.ReadOnly).map((m) => m.id) : owner ? [owner.id] : [];
     owners = { at: Date.now(), ids };
   }
-  return owners.ids.includes(userId);
+  return [...new Set([...extraDevelopers, ...owners.ids])];
+}
+async function isDeveloper(userId: string): Promise<boolean> {
+  return extraDevelopers.includes(userId) || (await developerIds()).includes(userId);
+}
+/** Permissions des développeurs présents sur un serveur, relues toutes les 5 minutes. */
+const seen = new Map<string, { at: number; resync: number; list: Readonly<PermissionsBitField>[] }>();
+async function developersIn(guild: Guild): Promise<Readonly<PermissionsBitField>[]> {
+  const { resync } = getState(db);
+  const known = seen.get(guild.id);
+  if (known && known.resync === resync && Date.now() - known.at < 300_000) return known.list;
+  const members = await Promise.all((await developerIds()).map((user) => guild.members.fetch({ user, force: true }).catch((error: { code?: unknown }) => {
+    if (error.code === 10007 || error.code === 10013) return null; // Absent de ce serveur.
+    throw error;
+  })));
+  const list = members.flatMap((m) => (m ? [m.permissions] : []));
+  seen.set(guild.id, { at: Date.now(), resync, list });
+  return list;
 }
 const handle = createHandler({ isDeveloper, client, db, vault, entries, polls, publisher, sendLog: createLogSender({ db, vault, token }), baseUrl: process.env.BASE_URL || 'http://localhost:3000' });
 
@@ -39,9 +55,10 @@ const registered = new Map<string, string>();
 let globalsCleared = false;
 async function syncCommands(guild: Guild): Promise<boolean> {
   const aliases = aliasCommands(getSettings(db, guild.id));
-  const signature = [getState(db).resync, ...aliases.map((c) => c.name)].join();
+  const commands = revealTo([...globalCommands(), ...contextCommands(), ...aliases], await developersIn(guild));
+  const signature = [getState(db).resync, ...commands.map((c) => `${c.name}:${c.default_member_permissions ?? ''}`)].join();
   if (registered.get(guild.id) === signature) return false;
-  await guild.commands.set([...globalCommands(), ...contextCommands(), ...aliases]);
+  await guild.commands.set(commands);
   registered.set(guild.id, signature);
   return true;
 }

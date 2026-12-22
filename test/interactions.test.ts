@@ -14,7 +14,7 @@ const G = '100000000000000001', C = '200000000000000001', U = '30000000000000000
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fail = (code: number) => Object.assign(new Error('discord'), { code });
 
-function setup() {
+function setup(developer = false) {
   const db = openDatabase(':memory:');
   const vault = createVault(randomBytes(32));
   const entries = createEntries(db, vault);
@@ -32,7 +32,7 @@ function setup() {
   };
   saveSettings(db, G, { channels: [C] }, U);
   const publisher = createPublisher({ entries, gateway, settings: (g, c) => getSettings(db, g, c) });
-  const handle = createHandler({ client: { guilds: { cache: new Map() }, users: { send: async () => {} } } as never, db, vault, entries, polls: createPolls(db), publisher, sendLog: async () => [], baseUrl: '', isDeveloper: async () => false });
+  const handle = createHandler({ client: { guilds: { cache: new Map() }, users: { send: async () => {} } } as never, db, vault, entries, polls: createPolls(db), publisher, sendLog: async () => [], baseUrl: '', isDeveloper: async () => developer });
   /** Interaction factice qui note chaque réponse, comme le ferait Discord. */
   function make(kind: 'button' | 'modal' | 'command', extra: Record<string, unknown> = {}) {
     const said: string[] = [];
@@ -114,4 +114,14 @@ test('/confess dans un fil vise le salon parent', async () => {
   const i = make('command', { ...link('confess', ''), channelId: '700000000000000001', channel: { isThread: () => true, parentId: C } });
   await handle(i);
   assert.equal(i.modals, 1);
+});
+test('sans permission : membre refusé, développeur accepté', async () => {
+  for (const developer of [false, true]) {
+    const { handle, make, publisher, entries } = setup(developer);
+    const done = await publisher.publish(entry, body);
+    const i = make('command', link('remove', '1'));
+    i.member.permissions.has = () => false;
+    await handle(i);
+    assert.equal(entries.get(done.id)!.status, developer ? 'removed' : 'published');
+  }
 });

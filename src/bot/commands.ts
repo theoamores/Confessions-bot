@@ -67,3 +67,16 @@ export function resolveCommand(name: string, s: Pick<GuildSettings, 'confessAlia
   if (s.confessAliases.includes(name)) return 'confess';
   return s.replyAliases.includes(name) ? 'reply' : name;
 }
+
+/**
+ * Discord cache une commande à ceux qui n'ont pas sa permission par défaut, développeur compris.
+ * On retire donc cette condition là où un développeur présent ne la remplit pas ; le bot vérifie de toute façon les droits à l'usage.
+ */
+export function revealTo<T extends { default_member_permissions?: string | null | undefined }>(commands: T[], developers: { has(permission: bigint): boolean }[]): T[] {
+  return commands.map((command) => {
+    const needed = command.default_member_permissions;
+    if (!needed || developers.every((d) => d.has(BigInt(needed)))) return command;
+    const { default_member_permissions: _hidden, ...open } = command;
+    return open as T;
+  });
+}

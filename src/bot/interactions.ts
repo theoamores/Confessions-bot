@@ -21,7 +21,6 @@ export interface BotDeps { client: Client; db: DatabaseSync; vault: Vault; entri
 type Repliable = ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'> | MessageContextMenuCommandInteraction<'cached'> | ModalSubmitInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
 const QUIET = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
 const STAFF = [PermissionFlagsBits.KickMembers, PermissionFlagsBits.BanMembers, PermissionFlagsBits.ManageGuild];
-const isStaff = (m: GuildMember) => STAFF.some((p) => m.permissions.has(p));
 const roles = (m: GuildMember) => [...m.roles.cache.keys()].filter((id) => id !== m.guild.id);
 const who = (m: GuildMember) => ({ id: m.id, roleIds: roles(m) });
 const asAuthor = (m: GuildMember): Author => ({ ...who(m), name: m.user.tag, avatarUrl: m.displayAvatarURL(), createdAt: m.user.createdTimestamp, joinedAt: m.joinedTimestamp });
@@ -46,6 +45,8 @@ export function createHandler(deps: BotDeps) {
   const log = (guildId: string, event: LogEvent, s: GuildSettings) => void sendLog(guildId, event, s).catch(() => {});
 
   const config = createConfig(deps);
+  /** Équipe du serveur, ou développeur du bot. */
+  const isStaff = async (m: GuildMember) => STAFF.some((p) => m.permissions.has(p)) || deps.isDeveloper(m.id);
   const refreshing = new Set<number>();
   const blockedEverywhere = (userId: string) => isBlocked(db, EVERYWHERE, vault.fingerprint(EVERYWHERE, userId));
   function find(guildId: string, raw: string): Entry | null {
@@ -164,7 +165,7 @@ export function createHandler(deps: BotDeps) {
 
   async function erase(i: Repliable, entry: Entry | null, staff: boolean) {
     const s = settingsFor(i.guildId, entry?.channelId);
-    if (staff && !isStaff(i.member)) return say(i, s, 'no.staff');
+    if (staff && !(await isStaff(i.member))) return say(i, s, 'no.staff');
     if (!entry) return say(i, s, 'no.entry');
     if (!staff && entry.authorPrint !== vault.fingerprint(i.guildId, i.user.id)) return say(i, s, 'no.author');
     await i.deferReply({ flags: MessageFlags.Ephemeral });
@@ -175,7 +176,7 @@ export function createHandler(deps: BotDeps) {
 
   async function lock(i: Repliable, entry: Entry | null) {
     const s = settingsFor(i.guildId, entry?.channelId);
-    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!(await isStaff(i.member))) return say(i, s, 'no.staff');
     if (!entry || entry.status !== 'published') return say(i, s, 'no.entry');
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const root = rootOf(entry);
@@ -189,9 +190,9 @@ export function createHandler(deps: BotDeps) {
     return i.editReply([t(s.locale, root.locked ? 'ok.unlocked' : 'ok.locked'), partial && t(s.locale, 'lock.partial')].filter(Boolean).join(' '));
   }
 
-  function block(i: Repliable, entry: Entry | null) {
+  async function block(i: Repliable, entry: Entry | null) {
     const s = settingsFor(i.guildId);
-    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!(await isStaff(i.member))) return say(i, s, 'no.staff');
     if (!entry) return say(i, s, 'no.entry');
     addBlock(db, i.guildId, { fingerprint: entry.authorPrint, entryNumber: entry.number ?? 0 });
     log(i.guildId, { name: 'block', moderatorId: i.user.id, number: entry.number ?? 0 }, s);
@@ -231,7 +232,7 @@ export function createHandler(deps: BotDeps) {
   async function accept(i: ButtonInteraction<'cached'>, id: number) {
     const entry = entries.get(id);
     const s = settingsFor(i.guildId, entry?.channelId);
-    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!(await isStaff(i.member))) return say(i, s, 'no.staff');
     if (!entry || entry.guildId !== i.guildId) return say(i, s, 'no.entry');
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const body = entries.body(id);
@@ -250,7 +251,7 @@ export function createHandler(deps: BotDeps) {
   async function refuse(i: ModalSubmitInteraction<'cached'>, id: number) {
     const entry = entries.get(id);
     const s = settingsFor(i.guildId, entry?.channelId);
-    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!(await isStaff(i.member))) return say(i, s, 'no.staff');
     if (!entry || entry.guildId !== i.guildId) return say(i, s, 'no.entry');
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const reason = i.fields.getTextInputValue('reason').trim();
@@ -310,7 +311,7 @@ export function createHandler(deps: BotDeps) {
         return say(i, s, 'ok.appeal');
       }
       case 'confessban': case 'confessunban': {
-        if (!isStaff(i.member)) return say(i, s, 'no.staff');
+        if (!(await isStaff(i.member))) return say(i, s, 'no.staff');
         const sub = i.options.getSubcommand();
         if (sub === 'list') {
           const lines = listBlocks(db, i.guildId).map((b) => `• ${b.label}${b.expiresAt ? ` · ${relative(b.expiresAt)}` : ''}${b.reason ? ` · ${b.reason}` : ''}`);
@@ -365,7 +366,7 @@ export function createHandler(deps: BotDeps) {
       if (action === 'decline') {
         const s = settingsFor(i.guildId);
         const entry = entries.get(Number(arg));
-        if (!isStaff(i.member)) return say(i, s, 'no.staff');
+        if (!(await isStaff(i.member))) return say(i, s, 'no.staff');
         if (!entry || entry.guildId !== i.guildId) return say(i, s, 'no.entry');
         return entry.status === 'pending' ? i.showModal(rejectForm(entry.id, s.locale)) : say(i, s, 'review.done');
       }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aliasCommands, contextCommands, globalCommands, menuAction, resolveCommand } from '../src/bot/commands.ts';
+import { aliasCommands, contextCommands, globalCommands, menuAction, revealTo, resolveCommand } from '../src/bot/commands.ts';
 import { openDatabase } from '../src/core/db.ts';
 import { renderLog } from '../src/core/log-sender.ts';
 import { createPolls, parseChoices } from '../src/core/polls.ts';
@@ -44,4 +44,16 @@ test('une image jointe est affichée dans le log', () => {
   const log = (value: string) => renderLog({ event: 'confession', exempt: false, fields: [{ key: 'attachments', value }] }, 'fr').embeds[0]!;
   assert.deepEqual(log('https://cdn.test/a.PNG?ex=1').image, { url: 'https://cdn.test/a.PNG?ex=1' });
   assert.equal(log('https://cdn.test/a.pdf').image, undefined);
+});
+test('commandes rendues visibles seulement pour un développeur sans la permission', () => {
+  const all = [...globalCommands(), ...contextCommands()];
+  const hidden = (list: { default_member_permissions?: string | null | undefined }[]) => list.filter((c) => c.default_member_permissions).length;
+  const having = (...bits: bigint[]) => ({ has: (p: bigint) => bits.includes(p) });
+  assert.ok(hidden(all) > 0);
+  assert.equal(hidden(revealTo(all, [])), hidden(all));
+  assert.equal(hidden(revealTo(all, [having(2n, 8n, 32n)])), hidden(all));
+  assert.equal(hidden(revealTo(all, [having()])), 0);
+  const partial = revealTo(all, [having(2n)]);
+  assert.equal(partial.find((c) => c.name === 'config')!.default_member_permissions, undefined);
+  assert.equal(partial.find((c) => c.name === 'lock')!.default_member_permissions, '2');
 });
