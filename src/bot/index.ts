@@ -46,9 +46,15 @@ async function syncAll(): Promise<void> {
 async function closePolls(): Promise<void> {
   for (const id of polls.due()) {
     const entry = entries.get(id)!;
-    const final = polls.close(id);
-    const message = await (await textChannel(client, entry.channelId)).messages.fetch(entry.messageId!);
-    if (final) await refreshPoll(message, final, localeOf(entry.guildId));
+    const final = polls.state(id);
+    try {
+      const message = await (await textChannel(client, entry.channelId)).messages.fetch(entry.messageId!);
+      if (final) await refreshPoll(message, { ...final, closed: true }, localeOf(entry.guildId));
+    } catch (error) {
+      // Message disparu ou inaccessible : on clôt. Autre panne : nouvel essai au prochain passage.
+      if (![10003, 10008, 50001, 50013].includes(Number((error as { code?: unknown }).code))) { warn('Sondage non clos')(error); continue; }
+    }
+    polls.close(id);
   }
 }
 const warn = (what: string) => (error: unknown) => console.error(what, { code: (error as { code?: unknown } | null)?.code ?? 'inconnu' });
@@ -81,5 +87,7 @@ client.once(Events.ClientReady, async (ready) => {
 client.on(Events.GuildCreate, (guild) => void syncCommands(guild).catch(warn('Commandes non enregistrées')));
 client.on(Events.InteractionCreate, (i) => void handle(i));
 client.on('error', warn('Connexion Discord'));
+// Une erreur isolée ne doit pas arrêter le bot.
+process.on('unhandledRejection', warn('Erreur inattendue'));
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void client.destroy().finally(() => { db.close(); process.exit(0); }));
 await client.login(token);

@@ -8,10 +8,12 @@ export interface AppState {
   heartbeat: { at: number; ping: number; startedAt: number } | null;
   /** Changer cette valeur demande au bot de réenregistrer toutes ses commandes. */
   resync: number;
+  /** Dernière fois qu'un autre Murmure a répondu à notre place. */
+  duplicateAt: number | null;
   commands: { at: number; guilds: number; failed: number } | null;
 }
 export const PRESENCES = ['online', 'idle', 'dnd', 'invisible'] as const;
-const EMPTY: AppState = { paused: false, activity: '', presence: 'online', heartbeat: null, resync: 0, commands: null };
+const EMPTY: AppState = { paused: false, activity: '', presence: 'online', heartbeat: null, resync: 0, commands: null, duplicateAt: null };
 /** Portée des blocages valables sur tous les serveurs. */
 export const EVERYWHERE = '*';
 

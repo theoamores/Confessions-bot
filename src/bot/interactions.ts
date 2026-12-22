@@ -9,7 +9,7 @@ import { isExempt, willIdentify, type Author, type LogEvent } from '../core/logs
 import { parseChoices, type Polls } from '../core/polls.ts';
 import { runExclusive } from '../core/queue.ts';
 import { getSettings, saveSettings, type GuildSettings } from '../core/settings.ts';
-import { EVERYWHERE, getState } from '../core/state.ts';
+import { EVERYWHERE, getState, setState } from '../core/state.ts';
 import { t, type TextKey } from '../core/texts.ts';
 import { menuAction, resolveCommand } from './commands.ts';
 import { readFormId, rejectForm, submissionForm } from './forms.ts';
@@ -26,6 +26,15 @@ const who = (m: GuildMember) => ({ id: m.id, roleIds: roles(m) });
 const asAuthor = (m: GuildMember): Author => ({ ...who(m), name: m.user.tag, avatarUrl: m.displayAvatarURL(), createdAt: m.user.createdTimestamp, joinedAt: m.joinedTimestamp });
 const messageUrl = (g: string, c: string, m: string) => `https://discord.com/channels/${g}/${c}/${m}`;
 
+// Codes d'erreur de Discord.
+const TOO_LATE = 10062, ALREADY_ANSWERED = 40060, UNKNOWN_CHANNEL = 10003, UNKNOWN_MESSAGE = 10008, NO_ACCESS = 50001, NO_PERMISSION = 50013;
+function explain(error: unknown): TextKey {
+  const { code, message } = error as { code?: unknown; message?: string };
+  if (message === 'locked') return 'no.locked';
+  if (message === 'parent-missing' || code === UNKNOWN_MESSAGE) return 'no.entry';
+  return [UNKNOWN_CHANNEL, NO_ACCESS, NO_PERMISSION].includes(Number(code)) || message === 'channel' ? 'no.send' : 'no.error';
+}
+
 export function createHandler(deps: BotDeps) {
   const { client, db, vault, entries, polls, publisher, sendLog } = deps;
   const settingsFor = (guildId: string, channelId = '') => getSettings(db, guildId, channelId);
@@ -35,6 +44,7 @@ export function createHandler(deps: BotDeps) {
   };
   const log = (guildId: string, event: LogEvent, s: GuildSettings) => void sendLog(guildId, event, s).catch(() => {});
 
+  const refreshing = new Set<number>();
   const blockedEverywhere = (userId: string) => isBlocked(db, EVERYWHERE, vault.fingerprint(EVERYWHERE, userId));
   function find(guildId: string, raw: string): Entry | null {
     const number = /^#?(\d{1,9})$/.exec(raw.trim());
@@ -61,7 +71,8 @@ export function createHandler(deps: BotDeps) {
     } else {
       if (!guild.channels.length) return say(i, guild, 'no.channel');
       const asked = i.isChatInputCommand() ? i.options.getChannel('channel')?.id : undefined;
-      const pick = asked ?? (guild.channels.includes(i.channelId) ? i.channelId : guild.channels.length === 1 ? guild.channels[0] : undefined);
+      const here = i.channel?.isThread() ? (i.channel.parentId ?? i.channelId) : i.channelId;
+      const pick = asked ?? (guild.channels.includes(here) ? here : guild.channels.length === 1 ? guild.channels[0] : undefined);
       if (!pick || !guild.channels.includes(pick)) return say(i, guild, 'no.pick', { list: guild.channels.map((c) => `<#${c}>`).join(' ').slice(0, 1800) });
       channelId = pick;
     }
@@ -71,7 +82,6 @@ export function createHandler(deps: BotDeps) {
   }
 
   async function submit(i: ModalSubmitInteraction<'cached'>, ref: NonNullable<ReturnType<typeof readFormId>>) {
-    await i.deferReply({ flags: MessageFlags.Ephemeral });
     const parent = ref.kind === 'reply' ? entries.get(Number(ref.target)) : null;
     if (ref.kind === 'reply' && (!parent || parent.guildId !== i.guildId || parent.status !== 'published')) return say(i, settingsFor(i.guildId), 'no.entry');
     if (parent && rootOf(parent).locked) return say(i, settingsFor(i.guildId), 'no.locked');
@@ -257,7 +267,14 @@ export function createHandler(deps: BotDeps) {
     const s = settingsFor(i.guildId, entry?.channelId);
     if (!entry || entry.guildId !== i.guildId || !polls.vote(id, vault.fingerprint(i.guildId, i.user.id), i.values.map(Number))) return say(i, s, 'no.vote');
     await say(i, s, 'poll.thanks');
-    await runExclusive(`poll:${id}`, async () => { const state = polls.state(id); if (state && !state.closed) await refreshPoll(i.message, state, s.locale); });
+    // Une seule mise à jour en attente suffit : elle lira les votes les plus récents.
+    if (refreshing.has(id)) return;
+    refreshing.add(id);
+    await runExclusive(`poll:${id}`, async () => {
+      refreshing.delete(id);
+      const state = polls.state(id);
+      if (state && !state.closed) await refreshPoll(i.message, state, s.locale);
+    }).catch((error: { code?: unknown }) => console.error('Sondage non actualisé', { code: error.code ?? 'inconnu' }));
   }
 
   async function command(i: ChatInputCommandInteraction<'cached'>) {
@@ -354,28 +371,48 @@ export function createHandler(deps: BotDeps) {
     if (i.isStringSelectMenu() && i.customId.startsWith('vote:')) return vote(i, Number(i.customId.slice(5)));
     if (i.isModalSubmit()) {
       const ref = readFormId(i.customId);
-      if (ref) return runExclusive(`send:${i.guildId}:${i.user.id}`, () => submit(i, ref) as Promise<unknown>);
+      if (ref) {
+        // Répondre à Discord d'abord (3 secondes maximum), attendre son tour ensuite.
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        return runExclusive(`send:${i.guildId}:${i.user.id}`, () => submit(i, ref) as Promise<unknown>);
+      }
       if (i.customId.startsWith('refuse:')) return refuse(i, Number(i.customId.slice(7)));
     }
     if (i.isButton()) {
       const [action, arg] = i.customId.split(':');
-      if (action === 'open') return openForm(i, arg === 'poll' ? 'poll' : arg === 'reply' ? 'reply' : 'confession', arg === 'reply' ? entries.byMessage(i.guildId, i.message.id) : undefined);
+      if (action === 'open' && ['confess', 'poll', 'reply'].includes(arg ?? '')) return openForm(i, arg === 'poll' ? 'poll' : arg === 'reply' ? 'reply' : 'confession', arg === 'reply' ? entries.byMessage(i.guildId, i.message.id) : undefined);
       if (action === 'accept') return accept(i, Number(arg));
-      if (action === 'decline') return isStaff(i.member) ? i.showModal(rejectForm(Number(arg), settingsFor(i.guildId).locale)) : say(i, settingsFor(i.guildId), 'no.staff');
+      if (action === 'decline') {
+        const s = settingsFor(i.guildId);
+        const entry = entries.get(Number(arg));
+        if (!isStaff(i.member)) return say(i, s, 'no.staff');
+        if (!entry || entry.guildId !== i.guildId) return say(i, s, 'no.entry');
+        return entry.status === 'pending' ? i.showModal(rejectForm(entry.id, s.locale)) : say(i, s, 'review.done');
+      }
     }
+    // Rien ne correspond : sans réponse, Discord afficherait « Échec de l'interaction ».
+    if (i.isRepliable()) return say(i as Repliable, settingsFor(i.guildId), 'no.expired');
   }
 
   return async function handle(i: Interaction): Promise<void> {
-    if (!i.inCachedGuild()) return;
+    if (!i.inCachedGuild()) {
+      if (i.isRepliable()) await i.reply({ content: t(i.locale === 'fr' ? 'fr' : 'en', 'no.guild'), ...QUIET }).catch(() => {});
+      return;
+    }
     try { await route(i); }
     catch (error) {
       const code = (error as { code?: unknown }).code;
+      if (code === ALREADY_ANSWERED) {
+        setState(db, { duplicateAt: Date.now() });
+        console.error('Un autre Murmure tourne avec le même token et répond à ma place. Arrête l’un des deux.');
+        return;
+      }
       // Jamais le message d'erreur complet : il peut contenir le texte envoyé.
       console.error('Interaction en échec', { type: i.type, code: code ?? (error as Error).name });
-      if (!i.isRepliable()) return;
+      if (code === TOO_LATE || !i.isRepliable()) return;
       const s = settingsFor(i.guildId);
-      const content = t(s.locale, [10003, 50001, 50013].includes(Number(code)) ? 'no.send' : 'no.error');
-      await (i.deferred || i.replied ? i.followUp({ content, ...QUIET }) : i.reply({ content, ...QUIET })).catch(() => {});
+      const content = t(s.locale, explain(error));
+      await (i.deferred && !i.replied ? i.editReply({ content, allowedMentions: { parse: [] } }) : i.replied ? i.followUp({ content, ...QUIET }) : i.reply({ content, ...QUIET })).catch(() => {});
     }
   };
 }

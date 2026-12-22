@@ -40,11 +40,19 @@ export function createPublisher({ entries, gateway, settings, openPoll }: Publis
     }
     const buttons = channelButtons(s);
     if (body.poll) openPoll?.(id, body.poll);
-    const messageId = await gateway.send(target, {
+    const message: OutMessage = {
       entryId: id,
       title: `${isReply ? s.replyTitle : s.confessionTitle} · n° ${number}`,
       text: body.text, footer: s.footer, color: paint(s.color), files: body.files, ...(body.poll && { poll: body.poll }),
       buttons: isReply ? (s.replyOnReplies ? buttons.filter((b) => b.action === 'reply') : []) : buttons,
+    };
+    const messageId = await gateway.send(target, message).catch(async (error: { code?: unknown }) => {
+      // Fil supprimé à la main dans Discord : on en rouvre un sous la confession.
+      const parent = isReply && error.code === 10003 && entry.parentId !== null ? entries.get(entry.parentId) : null;
+      if (!parent?.messageId) throw error;
+      target = await gateway.openThread(parent.channelId, parent.messageId, `${s.replyTitle} · n° ${parent.number}`);
+      entries.setThread(parent.id, target);
+      return gateway.send(target, message);
     });
     entries.markPublished(id, entry.guildId, number, messageId);
     if (!isReply) {
@@ -97,7 +105,10 @@ export function createPublisher({ entries, gateway, settings, openPoll }: Publis
       const entry = entries.get(id);
       if (!entry?.messageId || entry.status !== 'published') return false;
       const parent = entry.kind === 'reply' && entry.parentId !== null ? entries.get(entry.parentId) : null;
-      await gateway.remove(parent?.threadId ?? entry.channelId, entry.messageId);
+      await gateway.remove(parent?.threadId ?? entry.channelId, entry.messageId).catch((error: { code?: unknown }) => {
+        // Message ou salon déjà supprimé à la main : il ne reste qu'à le noter.
+        if (error.code !== 10008 && error.code !== 10003) throw error;
+      });
       return entries.move(id, 'published', 'removed');
     },
   };
