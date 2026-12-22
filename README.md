@@ -4,7 +4,7 @@ Bot Discord de confessions anonymes, avec dashboard web. Toutes les fonctions so
 
 ## Installation
 
-Il faut Node.js 24 ou plus récent.
+Il faut Node.js 20.12 ou plus récent. Garde la même version pour `npm install` et pour le lancement.
 
 1. Crée une application sur <https://discord.com/developers/applications>.
 2. Dans **Bot**, génère le token. Aucun « Privileged Intent » n'est nécessaire.
@@ -22,12 +22,11 @@ Il faut Node.js 24 ou plus récent.
 
 ## Lancement
 
-Dans deux terminaux :
-
 ```sh
-npm run bot
-npm run web
+node index.js
 ```
+
+Le bot et le dashboard démarrent ensemble. `npm run bot` et `npm run web` les lancent séparément, si besoin (Node.js 24 ou plus récent).
 
 Ouvre <http://localhost:3000>, invite Murmure, puis suis l'**Assistant**.
 
@@ -42,7 +41,7 @@ Ouvre <http://localhost:3000>, invite Murmure, puis suis l'**Assistant**.
 Dans **Journal** :
 - choisis un salon, un webhook, ou les deux ;
 - coche les informations à afficher (auteur, identifiant, texte…) ;
-- ajoute les rôles et les membres qui ne doivent jamais être identifiés ;
+- ajoute les rôles et les membres à masquer dans le salon de logs (le webhook montre toujours tous les auteurs, et le formulaire l'indique) ;
 - vérifie avec **Envoyer un test**.
 
 Quand l'auteur est visible, le membre en est averti dans le formulaire, avant l'envoi. Un message envoyé sans cet avertissement ne révèle jamais son auteur par la suite.

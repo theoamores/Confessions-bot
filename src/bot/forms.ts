@@ -21,10 +21,12 @@ export function submissionForm(ref: FormRef, locale: Locale, files: boolean): Mo
     modal.addLabelComponents(
       new LabelBuilder().setLabel(t(locale, 'form.choices')).setTextInputComponent(new TextInputBuilder().setCustomId('choices').setStyle(TextInputStyle.Paragraph).setMaxLength(600)),
       new LabelBuilder().setLabel(t(locale, 'form.hours')).setTextInputComponent(new TextInputBuilder().setCustomId('hours').setStyle(TextInputStyle.Short).setMaxLength(3).setValue('24')),
-      new LabelBuilder().setLabel(t(locale, 'form.options')).setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId('options').setRequired(false).setMinValues(0).setMaxValues(2)
-        .addOptions({ label: t(locale, 'form.multiple'), value: 'multiple' }, { label: t(locale, 'form.hidden'), value: 'hidden' })));
-  } else if (files) {
-    modal.addLabelComponents(new LabelBuilder().setLabel(t(locale, 'form.file')).setFileUploadComponent(new FileUploadBuilder().setCustomId('file').setRequired(false).setMaxValues(1)));
+      new LabelBuilder().setLabel(t(locale, 'form.options')).setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId('options').setRequired(false).setMinValues(0).setMaxValues(3)
+        .addOptions({ label: t(locale, 'form.multiple'), value: 'multiple' }, { label: t(locale, 'form.hidden'), value: 'hidden' }, { label: t(locale, 'form.sensitive'), value: 'sensitive' })));
+  } else {
+    if (files) modal.addLabelComponents(new LabelBuilder().setLabel(t(locale, 'form.file')).setFileUploadComponent(new FileUploadBuilder().setCustomId('file').setRequired(false).setMaxValues(1)));
+    modal.addLabelComponents(new LabelBuilder().setLabel(t(locale, 'form.options')).setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId('options').setRequired(false).setMinValues(0).setMaxValues(1)
+      .addOptions({ label: t(locale, 'form.sensitive'), value: 'sensitive' })));
   }
   return modal;
 }

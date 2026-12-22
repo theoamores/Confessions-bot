@@ -78,3 +78,24 @@ test('couleur fixe et bouton masqué', async () => {
   assert.equal(sent[0]!.color, 0x0a0b0c);
   assert.deepEqual(sent[0]!.buttons.map((b) => b.action), ['confess', 'reply']);
 });
+test('fil ouvert automatiquement, puis fermé aux échos', async () => {
+  const { pub, state, entries } = setup({ autoThread: true });
+  const root = await pub.publish(entry, body);
+  const reply = { ...entry, kind: 'reply', parentId: root.id } as const;
+  await pub.publish(reply, body);
+  assert.equal(state.threads, 1);
+  entries.setLocked(root.id, true);
+  await assert.rejects(pub.publish(reply, body));
+  entries.setLocked(root.id, false);
+  assert.equal((await pub.publish(reply, body)).number, 3);
+});
+test('avertissement de réponse et compteur anti-raid', async () => {
+  const { pub, entries } = setup();
+  await pub.publish(entry, body);
+  assert.equal(entries.countSince('g', Date.now() - 1000), 1);
+  assert.equal(entries.countSince('autre', 0), 0);
+  assert.equal(entries.wantsNotice('p'), false);
+  assert.equal(entries.toggleNotice('p'), true);
+  assert.equal(entries.wantsNotice('p'), true);
+  assert.equal(entries.toggleNotice('p'), false);
+});

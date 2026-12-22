@@ -1,6 +1,19 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
+import type { DatabaseSync } from 'node:sqlite';
+
+/** SQLite intégré à Node s'il existe (22.13 et plus), sinon better-sqlite3, qui s'utilise de la même façon ici. */
+function connect(path: string): DatabaseSync {
+  const load = createRequire(import.meta.url);
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+  if (major > 22 || (major === 22 && minor >= 13)) return new (load('node:sqlite') as typeof import('node:sqlite')).DatabaseSync(path);
+  try {
+    return new (load('better-sqlite3') as new (path: string) => DatabaseSync)(path);
+  } catch (error) {
+    throw new Error(`better-sqlite3 ne se charge pas (${(error as { code?: string }).code ?? (error as Error).name}). Supprime node_modules, puis relance « npm install » avec cette version de Node.`);
+  }
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -41,6 +54,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   entry_id INTEGER, author_print TEXT NOT NULL, body_sealed TEXT, status TEXT NOT NULL DEFAULT 'open',
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notify (author_print TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS deliveries (
   guild_id TEXT NOT NULL, target TEXT NOT NULL, error TEXT, at INTEGER NOT NULL,
@@ -49,8 +63,10 @@ CREATE TABLE IF NOT EXISTS deliveries (
 
 export function openDatabase(path: string): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+  const db = connect(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // Bases créées avant l'arrivée de /lock.
+  if (!db.prepare('PRAGMA table_info(entries)').all().some((c) => c.name === 'locked')) db.exec('ALTER TABLE entries ADD COLUMN locked INTEGER NOT NULL DEFAULT 0');
   return db;
 }

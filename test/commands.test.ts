@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aliasCommands, globalCommands, resolveCommand } from '../src/bot/commands.ts';
+import { aliasCommands, contextCommands, globalCommands, menuAction, resolveCommand } from '../src/bot/commands.ts';
 import { openDatabase } from '../src/core/db.ts';
 import { renderLog } from '../src/core/log-sender.ts';
 import { createPolls, parseChoices } from '../src/core/polls.ts';
@@ -8,8 +8,8 @@ import { TEXTS } from '../src/core/texts.ts';
 
 test('toutes les commandes prévues, gestion réservée', () => {
   const all = globalCommands();
-  assert.deepEqual(all.map((c) => c.name).sort(), ['appeal', 'checklogs', 'confess', 'confessban', 'confessunban', 'config', 'delete', 'help', 'poll', 'reply', 'report']);
-  for (const c of all) assert.equal(Boolean(c.default_member_permissions), ['confessban', 'confessunban', 'config'].includes(c.name), c.name);
+  assert.deepEqual(all.map((c) => c.name).sort(), ['appeal', 'checklogs', 'confess', 'confessban', 'confessunban', 'config', 'delete', 'help', 'lock', 'notify', 'poll', 'remove', 'reply', 'report']);
+  for (const c of all) assert.equal(Boolean(c.default_member_permissions), ['confessban', 'confessunban', 'config', 'lock', 'remove'].includes(c.name), c.name);
 });
 test('alias sans doublon ni nom réservé', () => {
   const s = { confessAliases: ['aveu', 'help'], replyAliases: ['aveu', 'écho'] };
@@ -35,4 +35,13 @@ test('sondage : vote remplaçable, clôture et votes effacés', () => {
 });
 test('les logs neutralisent les mentions', () => {
   assert.deepEqual(renderLog({ event: 'confession', exempt: true, fields: [{ key: 'text', value: '@everyone' }] }, 'fr').allowed_mentions, { parse: [] });
+});
+test('clic droit : quatre actions, dans la limite de Discord', () => {
+  assert.deepEqual(contextCommands().map((c) => menuAction(c.name)), ['reply', 'report', 'remove', 'block']);
+  assert.ok(contextCommands().length <= 5);
+});
+test('une image jointe est affichée dans le log', () => {
+  const log = (value: string) => renderLog({ event: 'confession', exempt: false, fields: [{ key: 'attachments', value }] }, 'fr').embeds[0]!;
+  assert.deepEqual(log('https://cdn.test/a.PNG?ex=1').image, { url: 'https://cdn.test/a.PNG?ex=1' });
+  assert.equal(log('https://cdn.test/a.pdf').image, undefined);
 });

@@ -29,7 +29,7 @@ export function pollField(poll: PollState, locale: Locale) {
 const voteRow = (entryId: number, poll: PollState, locale: Locale) => new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
   new StringSelectMenuBuilder().setCustomId(`vote:${entryId}`).setPlaceholder(t(locale, 'poll.pick')).setMinValues(1).setMaxValues(poll.multiple ? poll.choices.length : 1)
     .addOptions(poll.choices.map((label, i) => ({ label, value: String(i) }))));
-const buttonRow = (buttons: OutButton[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map((b) => new ButtonBuilder().setCustomId(`open:${b.action}`).setLabel(b.label).setStyle(STYLES[b.style])));
+export const buttonRow = (buttons: OutButton[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map((b) => new ButtonBuilder().setCustomId(`open:${b.action}`).setLabel(b.label).setStyle(STYLES[b.style])));
 const isSelectRow = (row: Message['components'][number]) => row.type === ComponentType.ActionRow && row.components.some((c) => c.type === ComponentType.StringSelect);
 
 export async function refreshPoll(message: Message, poll: PollState, locale: Locale): Promise<void> {

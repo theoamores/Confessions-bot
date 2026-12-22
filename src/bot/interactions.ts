@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, PermissionFlagsBits, type ButtonInteraction, type ChatInputCommandInteraction, type Client, type GuildMember, type Interaction, type ModalSubmitInteraction, type StringSelectMenuInteraction } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, PermissionFlagsBits, type ButtonInteraction, type ChatInputCommandInteraction, type Client, type GuildMember, type Interaction, type MessageContextMenuCommandInteraction, type ModalSubmitInteraction, type StringSelectMenuInteraction } from 'discord.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { addBlock, clearBlocks, isBlocked, listBlocks, removeBlock } from '../core/blocks.ts';
 import { checkSubmission } from '../core/checks.ts';
@@ -11,13 +11,13 @@ import { runExclusive } from '../core/queue.ts';
 import { getSettings, saveSettings, type GuildSettings } from '../core/settings.ts';
 import { EVERYWHERE, getState } from '../core/state.ts';
 import { t, type TextKey } from '../core/texts.ts';
-import { resolveCommand } from './commands.ts';
+import { menuAction, resolveCommand } from './commands.ts';
 import { readFormId, rejectForm, submissionForm } from './forms.ts';
-import { refreshPoll, relative, textChannel } from './gateway.ts';
-import type { createPublisher } from './publisher.ts';
+import { buttonRow, refreshPoll, relative, textChannel } from './gateway.ts';
+import { channelButtons, type createPublisher } from './publisher.ts';
 
 export interface BotDeps { client: Client; db: DatabaseSync; vault: Vault; entries: Entries; polls: Polls; publisher: ReturnType<typeof createPublisher>; sendLog: SendLog; baseUrl: string }
-type Repliable = ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'> | ModalSubmitInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
+type Repliable = ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'> | MessageContextMenuCommandInteraction<'cached'> | ModalSubmitInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
 const QUIET = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
 const STAFF = [PermissionFlagsBits.KickMembers, PermissionFlagsBits.BanMembers, PermissionFlagsBits.ManageGuild];
 const isStaff = (m: GuildMember) => STAFF.some((p) => m.permissions.has(p));
@@ -42,23 +42,25 @@ export function createHandler(deps: BotDeps) {
     const link = /\/channels\/(\d+)\/\d+\/(\d+)\/?$/.exec(raw.trim());
     return link && link[1] === guildId ? entries.byMessage(guildId, link[2]!) : null;
   }
-  function rootChannel(entry: Entry): string {
+  function rootOf(entry: Entry): Entry {
     let e = entry;
     while (e.kind === 'reply' && e.parentId !== null) e = entries.get(e.parentId) ?? { ...e, parentId: null };
-    return e.channelId;
+    return e;
   }
+  const rootChannel = (entry: Entry) => rootOf(entry).channelId;
   const placeOf = (e: Entry) => (e.kind === 'reply' && e.parentId !== null ? entries.get(e.parentId)?.threadId : null) ?? e.channelId;
 
-  async function openForm(i: ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'>, kind: EntryKind, parent?: Entry | null) {
+  async function openForm(i: ChatInputCommandInteraction<'cached'> | ButtonInteraction<'cached'> | MessageContextMenuCommandInteraction<'cached'>, kind: EntryKind, parent?: Entry | null) {
     const guild = settingsFor(i.guildId);
     if (getState(db).paused) return say(i, guild, 'no.paused');
     let channelId: string;
     if (kind === 'reply') {
       if (!parent || parent.status !== 'published') return say(i, guild, 'no.entry');
+      if (rootOf(parent).locked) return say(i, guild, 'no.locked');
       channelId = rootChannel(parent);
     } else {
       if (!guild.channels.length) return say(i, guild, 'no.channel');
-      const asked = i.isButton() ? i.channelId : i.options.getChannel('channel')?.id;
+      const asked = i.isChatInputCommand() ? i.options.getChannel('channel')?.id : undefined;
       const pick = asked ?? (guild.channels.includes(i.channelId) ? i.channelId : guild.channels.length === 1 ? guild.channels[0] : undefined);
       if (!pick || !guild.channels.includes(pick)) return say(i, guild, 'no.pick', { list: guild.channels.map((c) => `<#${c}>`).join(' ').slice(0, 1800) });
       channelId = pick;
@@ -72,6 +74,7 @@ export function createHandler(deps: BotDeps) {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const parent = ref.kind === 'reply' ? entries.get(Number(ref.target)) : null;
     if (ref.kind === 'reply' && (!parent || parent.guildId !== i.guildId || parent.status !== 'published')) return say(i, settingsFor(i.guildId), 'no.entry');
+    if (parent && rootOf(parent).locked) return say(i, settingsFor(i.guildId), 'no.locked');
     const channelId = parent ? rootChannel(parent) : ref.target;
     const s = settingsFor(i.guildId, channelId);
     if (!s.channels.includes(channelId)) return say(i, s, 'no.channel');
@@ -80,14 +83,16 @@ export function createHandler(deps: BotDeps) {
     if (identified && !ref.identified) return say(i, s, 'no.changed');
 
     if (getState(db).paused) return say(i, s, 'no.paused');
+    if (s.burstLimit && entries.countSince(i.guildId, Date.now() - 600_000) >= s.burstLimit) return say(i, s, 'no.burst');
 
     const text = i.fields.getTextInputValue('text');
     const file = ref.kind === 'poll' ? undefined : i.fields.fields.has('file') ? i.fields.getUploadedFiles('file')?.first() : undefined;
+    const options = i.fields.fields.has('options') ? i.fields.getStringSelectValues('options') : [];
+    const sensitive = options.includes('sensitive');
     let poll: EntryBody['poll'];
     if (ref.kind === 'poll') {
       const choices = parseChoices(i.fields.getTextInputValue('choices'));
       const hours = Number(i.fields.getTextInputValue('hours'));
-      const options = i.fields.getStringSelectValues('options');
       if (!choices) return say(i, s, 'no.choices');
       if (!Number.isInteger(hours) || hours < 1 || hours > 768) return say(i, s, 'no.hours');
       poll = { choices, hours, multiple: options.includes('multiple'), hidden: options.includes('hidden') };
@@ -108,7 +113,7 @@ export function createHandler(deps: BotDeps) {
     const lines = check.text.split('\n');
     const cleanText = poll ? lines.slice(0, lines.length - poll.choices.length).join('\n') : check.text;
     if (poll) poll = { ...poll, choices: lines.slice(-poll.choices.length).map((c, n, all) => (all.indexOf(c) === n ? c : `${c.slice(0, 50)} (${n + 1})`)) };
-    const body: EntryBody = { text: cleanText, files: file ? [{ url: file.url, name: file.name }] : [], ...(poll && { poll }) };
+    const body: EntryBody = { text: sensitive && cleanText ? `||${cleanText.replaceAll('||', '| |')}||` : cleanText, files: file ? [{ url: file.url, name: sensitive ? `SPOILER_${file.name}` : file.name }] : [], ...(poll && { poll }) };
     const entry = { guildId: i.guildId, channelId, kind: ref.kind, authorId: i.user.id, identified, ...(parent && { parentId: parent.id }) };
 
     if (check.needsReview) {
@@ -121,7 +126,75 @@ export function createHandler(deps: BotDeps) {
     const done = await publisher.publish(entry, body);
     const link = messageUrl(i.guildId, done.channelId, done.messageId);
     log(i.guildId, { name: ref.kind, number: done.number, ...event, text: cleanText, link }, s);
+    if (parent) void tellAuthor(parent, i.user.id, link, s);
     return say(i, s, 'sent.published', { link });
+  }
+
+  /** Prévient l'auteur du murmure, s'il l'a demandé avec /notify. */
+  async function tellAuthor(parent: Entry, replierId: string, link: string, s: GuildSettings): Promise<void> {
+    if (!entries.wantsNotice(parent.authorPrint)) return;
+    const authorId = entries.authorId(parent.id);
+    if (authorId === replierId) return;
+    await client.users.send(authorId, { content: t(s.locale, 'dm.reply', { guild: client.guilds.cache.get(parent.guildId)?.name ?? '', link }), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
+  async function report(i: Repliable, entry: Entry | null, reason: string) {
+    const s = settingsFor(i.guildId);
+    if (!entry || entry.status !== 'published') return say(i, s, 'no.entry');
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const place = placeOf(entry);
+    const message = await (await textChannel(client, place)).messages.fetch(entry.messageId!).catch(() => null);
+    const text = message?.embeds[0]?.description ?? '';
+    db.prepare("INSERT INTO tickets (guild_id, kind, entry_id, author_print, body_sealed, created_at) VALUES (?, 'report', ?, ?, ?, ?)").run(i.guildId, entry.id, vault.fingerprint(i.guildId, i.user.id), vault.seal(JSON.stringify({ text, reason })), Date.now());
+    log(i.guildId, { name: 'report', number: entry.number!, text, channelId: entry.channelId, link: messageUrl(i.guildId, place, entry.messageId!), ...(reason && { detail: reason }) }, s);
+    return say(i, s, 'ok.reported');
+  }
+
+  async function erase(i: Repliable, entry: Entry | null, staff: boolean) {
+    const s = settingsFor(i.guildId, entry?.channelId);
+    if (staff && !isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!entry) return say(i, s, 'no.entry');
+    if (!staff && entry.authorPrint !== vault.fingerprint(i.guildId, i.user.id)) return say(i, s, 'no.author');
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const ok = await publisher.remove(entry.id);
+    if (ok) log(i.guildId, { name: 'removed', number: entry.number!, channelId: entry.channelId, ...(await authorOf(entry)), ...(staff && { moderatorId: i.user.id }) }, s);
+    return say(i, s, ok ? 'ok.deleted' : 'no.entry');
+  }
+
+  async function lock(i: Repliable, entry: Entry | null) {
+    const s = settingsFor(i.guildId, entry?.channelId);
+    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!entry || entry.status !== 'published') return say(i, s, 'no.entry');
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const root = rootOf(entry);
+    entries.setLocked(root.id, !root.locked);
+    log(i.guildId, { name: 'block', moderatorId: i.user.id, number: root.number ?? 0, channelId: root.channelId, detail: t(s.locale, root.locked ? 'log.unlocked' : 'log.locked') }, s);
+    let partial = false;
+    if (root.threadId) {
+      const thread = await client.channels.fetch(root.threadId).catch(() => null);
+      if (thread?.isThread()) await thread.setLocked(!root.locked).catch(() => { partial = !root.locked; });
+    }
+    return i.editReply([t(s.locale, root.locked ? 'ok.unlocked' : 'ok.locked'), partial && t(s.locale, 'lock.partial')].filter(Boolean).join(' '));
+  }
+
+  function block(i: Repliable, entry: Entry | null) {
+    const s = settingsFor(i.guildId);
+    if (!isStaff(i.member)) return say(i, s, 'no.staff');
+    if (!entry) return say(i, s, 'no.entry');
+    addBlock(db, i.guildId, { fingerprint: entry.authorPrint, entryNumber: entry.number ?? 0 });
+    log(i.guildId, { name: 'block', moderatorId: i.user.id, number: entry.number ?? 0 }, s);
+    return say(i, s, 'ok.blocked');
+  }
+
+  function menu(i: MessageContextMenuCommandInteraction<'cached'>) {
+    const entry = entries.byMessage(i.guildId, i.targetId);
+    if (!entry) return say(i, settingsFor(i.guildId), 'no.murmur');
+    switch (menuAction(i.commandName)) {
+      case 'reply': return openForm(i, 'reply', entry);
+      case 'report': return report(i, entry, '');
+      case 'remove': return erase(i, entry, true);
+      case 'block': return block(i, entry);
+    }
   }
 
   async function sendReview(id: number, body: EntryBody, s: GuildSettings, channelId: string, authorId: string | null) {
@@ -156,6 +229,8 @@ export function createHandler(deps: BotDeps) {
     const link = messageUrl(i.guildId, done.channelId, done.messageId);
     const line = t(s.locale, 'review.approved', { who: `<@${i.user.id}>`, link });
     await i.message.edit({ content: line, components: [], allowedMentions: { parse: [] } }).catch(() => {});
+    const parent = entry.parentId === null ? null : entries.get(entry.parentId);
+    if (parent) void tellAuthor(parent, entries.authorId(id), link, s);
     log(i.guildId, { name: 'approved', number: done.number, ...(await authorOf(entry)), text: body?.text ?? '', attachments: files.map((f) => f.url), channelId: entry.channelId, link, moderatorId: i.user.id }, s);
     return say(i, s, 'sent.published', { link });
   }
@@ -200,27 +275,11 @@ export function createHandler(deps: BotDeps) {
         const seen = spots.some((x) => willIdentify(who(i.member), x));
         return say(i, s, seen ? 'logs.identified' : isExempt(who(i.member), s) ? 'logs.exempt' : 'logs.off');
       }
-      case 'delete': {
-        const entry = linked();
-        if (!entry) return say(i, s, 'no.entry');
-        if (entry.authorPrint !== print(i.user.id)) return say(i, s, 'no.author');
-        await i.deferReply({ flags: MessageFlags.Ephemeral });
-        const ok = await publisher.remove(entry.id);
-        if (ok) log(i.guildId, { name: 'removed', number: entry.number!, channelId: entry.channelId, ...(await authorOf(entry)) }, settingsFor(i.guildId, entry.channelId));
-        return say(i, s, ok ? 'ok.deleted' : 'no.entry');
-      }
-      case 'report': {
-        const entry = linked();
-        if (!entry || entry.status !== 'published') return say(i, s, 'no.entry');
-        await i.deferReply({ flags: MessageFlags.Ephemeral });
-        const place = placeOf(entry);
-        const message = await (await textChannel(client, place)).messages.fetch(entry.messageId!).catch(() => null);
-        const text = message?.embeds[0]?.description ?? '';
-        const reason = i.options.getString('reason') ?? '';
-        db.prepare("INSERT INTO tickets (guild_id, kind, entry_id, author_print, body_sealed, created_at) VALUES (?, 'report', ?, ?, ?, ?)").run(i.guildId, entry.id, print(i.user.id), vault.seal(JSON.stringify({ text, reason })), Date.now());
-        log(i.guildId, { name: 'report', number: entry.number!, text, channelId: entry.channelId, link: messageUrl(i.guildId, place, entry.messageId!), ...(reason && { detail: reason }) }, s);
-        return say(i, s, 'ok.reported');
-      }
+      case 'delete': return erase(i, linked(), false);
+      case 'remove': return erase(i, linked(), true);
+      case 'lock': return lock(i, linked());
+      case 'report': return report(i, linked(), i.options.getString('reason') ?? '');
+      case 'notify': return say(i, s, entries.toggleNotice(print(i.user.id)) ? 'ok.notify-on' : 'ok.notify-off');
       case 'appeal': {
         // Un blocage général se conteste auprès du développeur, pas de l'équipe du serveur.
         const scope = blockedEverywhere(i.user.id) ? EVERYWHERE : i.guildId;
@@ -228,6 +287,7 @@ export function createHandler(deps: BotDeps) {
         if (!isBlocked(db, scope, mine)) return say(i, s, 'no.notblocked');
         db.prepare("DELETE FROM tickets WHERE guild_id = ? AND kind = 'appeal' AND author_print = ? AND status = 'open'").run(scope, mine);
         db.prepare("INSERT INTO tickets (guild_id, kind, author_print, body_sealed, created_at) VALUES (?, 'appeal', ?, ?, ?)").run(scope, mine, vault.seal(JSON.stringify({ text: i.options.getString('message', true), reason: '' })), Date.now());
+        if (scope === i.guildId) log(i.guildId, { name: 'report', detail: t(s.locale, 'log.appeal'), text: i.options.getString('message', true) }, s);
         return say(i, s, 'ok.appeal');
       }
       case 'confessban': case 'confessunban': {
@@ -263,6 +323,14 @@ export function createHandler(deps: BotDeps) {
       case 'config': {
         if (!i.member.permissions.has(PermissionFlagsBits.ManageGuild)) return say(i, s, 'no.staff');
         const sub = i.options.getSubcommand();
+        if (sub === 'panel') {
+          const buttons = channelButtons(s).filter((b) => b.action !== 'reply');
+          if (!s.channels.length || !buttons.length) return say(i, s, buttons.length ? 'no.channel' : 'no.disabled');
+          await i.deferReply({ flags: MessageFlags.Ephemeral });
+          const target = await textChannel(client, i.options.getChannel('channel')?.id ?? i.channelId);
+          await target.send({ embeds: [new EmbedBuilder().setTitle(t(s.locale, 'panel.title')).setDescription(t(s.locale, 'panel.text')).setColor(0xffd23f)], components: [buttonRow(buttons)] });
+          return say(i, s, 'ok.panel', { channel: `<#${target.id}>` });
+        }
         const none = t(s.locale, 'word.none');
         if (sub === 'show') return say(i, s, 'config.show', {
           channels: s.channels.map((c) => `<#${c}>`).join(' ').slice(0, 1500) || none, review: s.reviewChannel ? `<#${s.reviewChannel}>` : none,
@@ -282,6 +350,7 @@ export function createHandler(deps: BotDeps) {
 
   async function route(i: Interaction<'cached'>): Promise<unknown> {
     if (i.isChatInputCommand()) return command(i);
+    if (i.isMessageContextMenuCommand()) return menu(i);
     if (i.isStringSelectMenu() && i.customId.startsWith('vote:')) return vote(i, Number(i.customId.slice(5)));
     if (i.isModalSubmit()) {
       const ref = readFormId(i.customId);

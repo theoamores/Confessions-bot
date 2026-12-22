@@ -28,6 +28,17 @@ test("un membre exempté ne laisse aucune trace d'identité", () => {
     assert.equal(willIdentify(author, s({ ...o, reviewChannel: '1', reviewAnonymous: false })), false);
   }
 });
+test('le webhook montre un membre masqué dans le salon, et ce membre en est informé', () => {
+  for (const o of [{ exemptUsers: [author.id] }, { exemptRoles: ['r1'] }]) {
+    const hooked = s({ ...o, logWebhookSealed: 'x' });
+    assert.ok(!JSON.stringify(buildLog(full, hooked, 'channel')).includes(author.id));
+    const log = buildLog(full, hooked, 'webhook');
+    assert.equal(log.exempt, false);
+    assert.ok(JSON.stringify(log).includes(author.id));
+    assert.equal(willIdentify(author, hooked), true);
+    assert.equal(willIdentify(author, { ...hooked, logFields: ['text'] }), false);
+  }
+});
 test("l'avertissement suit les réglages", () => {
   assert.equal(willIdentify(author, s()), true);
   assert.equal(willIdentify(author, { ...DEFAULTS }), false);

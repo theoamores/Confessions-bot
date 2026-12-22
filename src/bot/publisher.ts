@@ -34,6 +34,7 @@ export function createPublisher({ entries, gateway, settings, openPoll }: Publis
     if (isReply) {
       const parent = entry.parentId === null ? null : entries.get(entry.parentId);
       if (!parent?.messageId || parent.status !== 'published') throw new Error('parent-missing');
+      if (parent.locked) throw new Error('locked');
       target = parent.threadId ?? (await gateway.openThread(parent.channelId, parent.messageId, `${s.replyTitle} · n° ${parent.number}`));
       if (!parent.threadId) entries.setThread(parent.id, target);
     }
@@ -51,6 +52,8 @@ export function createPublisher({ entries, gateway, settings, openPoll }: Publis
       entries.setPrompt(entry.channelId, messageId);
       // L'ancien message a pu être supprimé : la publication reste valable.
       if (previous) await gateway.setButtons(entry.channelId, previous, []).catch(() => {});
+      // Sans la permission de créer un fil, le murmure reste publié.
+      if (s.autoThread) await gateway.openThread(entry.channelId, messageId, `${s.replyTitle} · n° ${number}`).then((thread) => entries.setThread(id, thread), () => {});
     }
     return { id, number, channelId: target, messageId };
   }

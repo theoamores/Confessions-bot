@@ -80,7 +80,7 @@ Chaque information s'active séparément : mention de l'auteur, pseudo, identifi
 
 **Destinations.** Salon et webhook sont indépendants et reçoivent le même contenu. L'échec de l'un ne bloque ni l'autre, ni la publication. Le dashboard propose un bouton de test et affiche la dernière erreur.
 
-**Exemptions.** Un membre exempté, directement ou par l'un de ses rôles, n'est jamais identifié dans les logs : l'événement apparaît avec « Auteur exempté », sans pseudo, identifiant, avatar ni dates. L'exemption est évaluée à l'envoi. Elle vaut aussi pour la validation nominative. Elle ne dispense ni du filtre, ni du cooldown, ni des blocages.
+**Exemptions.** Un membre exempté, directement ou par l'un de ses rôles, n'est pas identifié dans le salon de logs. Le webhook, lui, montre tous les auteurs, et le formulaire en informe le membre avant l'envoi. Dans le salon : l'événement apparaît avec « Auteur exempté », sans pseudo, identifiant, avatar ni dates. L'exemption est évaluée à l'envoi. Elle vaut aussi pour la validation nominative. Elle ne dispense ni du filtre, ni du cooldown, ni des blocages.
 
 **Webhook.** Seules les adresses HTTPS de webhook des domaines Discord sont acceptées. L'URL est chiffrée en base, masquée après enregistrement et jamais écrite dans les journaux techniques. Les mentions sont neutralisées dans tous les envois.
 

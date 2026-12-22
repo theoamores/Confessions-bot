@@ -14,6 +14,9 @@ export interface GuildSettings {
   confessions: boolean;
   polls: boolean;
   attachments: boolean;
+  autoThread: boolean;
+  /** Nombre maximum de messages par tranche de 10 minutes sur le serveur ; 0 = sans limite. */
+  burstLimit: number;
   allowedRoles: string[];
   deniedRoles: string[];
   cooldownSeconds: number;
@@ -46,7 +49,7 @@ export interface GuildSettings {
 }
 
 export const DEFAULTS: Readonly<GuildSettings> = Object.freeze({
-  locale: 'fr', channels: [], advanced: false, confessions: true, polls: true, attachments: true,
+  locale: 'fr', channels: [], advanced: false, confessions: true, polls: true, attachments: true, autoThread: false, burstLimit: 0,
   allowedRoles: [], deniedRoles: [], cooldownSeconds: 0, minAccountAgeSeconds: 0,
   reviewChannel: '', reviewAnonymous: true,
   filterWords: [], filterFragments: [], filterPatterns: [], filterAction: 'reject',

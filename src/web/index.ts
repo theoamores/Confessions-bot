@@ -12,4 +12,8 @@ const db = openDatabase(process.env.DATABASE_PATH || './data/murmure.db');
 const vault = createVault(readKey());
 const api = createDiscordApi({ token, clientId, clientSecret: requireEnv('DISCORD_CLIENT_SECRET'), redirectUri: `${baseUrl}/callback` });
 const port = Number(process.env.PORT || 3000);
-createApp({ db, vault, api, sendLog: createLogSender({ db, vault, token }), baseUrl, clientId, developerIds: (process.env.DEVELOPER_IDS ?? '').split(/[\s,]+/).filter(Boolean) }).listen(port, () => console.log(`Dashboard Murmure : ${baseUrl}`));
+createApp({ db, vault, api, sendLog: createLogSender({ db, vault, token }), baseUrl, clientId, developerIds: (process.env.DEVELOPER_IDS ?? '').split(/[\s,]+/).filter(Boolean) }).listen(port, (error?: Error & { code?: string }) => {
+  if (!error) return console.log(`Dashboard Murmure : ${baseUrl}`);
+  console.error(error.code === 'EADDRINUSE' ? `Le port ${port} est déjà utilisé. Murmure tourne peut-être déjà.` : `Dashboard non lancé : ${error.code ?? error.name}`);
+  process.exit(1);
+});

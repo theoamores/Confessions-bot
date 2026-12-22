@@ -11,6 +11,7 @@ export interface Entry {
   channelId: string; messageId: string | null; threadId: string | null; parentId: number | null; authorPrint: string;
   /** Le membre a été averti, avant l'envoi, que le staff verrait son identité. */
   identified: boolean;
+  locked: boolean;
 }
 export interface NewEntry { guildId: string; channelId: string; kind: EntryKind; authorId: string; parentId?: number; identified?: boolean }
 
@@ -18,7 +19,7 @@ const toEntry = (r: Record<string, unknown>): Entry => ({
   id: Number(r.id), guildId: String(r.guild_id), number: r.number === null ? null : Number(r.number),
   kind: r.kind as EntryKind, status: r.status as EntryStatus, channelId: String(r.channel_id),
   messageId: r.message_id as string | null, threadId: r.thread_id as string | null,
-  parentId: r.parent_id === null ? null : Number(r.parent_id), authorPrint: String(r.author_print), identified: r.identified === 1,
+  parentId: r.parent_id === null ? null : Number(r.parent_id), authorPrint: String(r.author_print), identified: r.identified === 1, locked: r.locked === 1,
 });
 
 export function createEntries(db: DatabaseSync, vault: Vault) {
@@ -57,6 +58,15 @@ export function createEntries(db: DatabaseSync, vault: Vault) {
     lastSubmissionAt(guildId: string, userId: string): number | null {
       const at = db.prepare('SELECT max(created_at) AS at FROM entries WHERE guild_id = ? AND author_print = ?').get(guildId, vault.fingerprint(guildId, userId))?.at;
       return at === null || at === undefined ? null : Number(at);
+    },
+    setLocked: (id: number, locked: boolean) => { db.prepare('UPDATE entries SET locked = ? WHERE id = ?').run(locked ? 1 : 0, id); },
+    countSince: (guildId: string, since: number) => Number(db.prepare("SELECT count(*) AS n FROM entries WHERE guild_id = ? AND created_at > ? AND status <> 'rejected'").get(guildId, since)!.n),
+    wantsNotice: (authorPrint: string) => db.prepare('SELECT 1 FROM notify WHERE author_print = ?').get(authorPrint) !== undefined,
+    /** Active ou coupe l'avertissement de réponse, et renvoie le nouvel état. */
+    toggleNotice(authorPrint: string): boolean {
+      if (Number(db.prepare('DELETE FROM notify WHERE author_print = ?').run(authorPrint).changes)) return false;
+      db.prepare('INSERT INTO notify VALUES (?)').run(authorPrint);
+      return true;
     },
     prompt: (channelId: string) => db.prepare('SELECT message_id FROM prompts WHERE channel_id = ?').get(channelId)?.message_id as string | undefined,
     setPrompt: (channelId: string, messageId: string) => { db.prepare('INSERT INTO prompts VALUES (?, ?) ON CONFLICT DO UPDATE SET message_id = excluded.message_id').run(channelId, messageId); },

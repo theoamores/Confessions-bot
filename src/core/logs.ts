@@ -22,19 +22,21 @@ export function isExempt(member: { id: string; roleIds: string[] }, settings: Pi
 }
 
 const IDENTITY: LogField[] = ['mention', 'name', 'id', 'avatar', 'accountAge', 'joinedAt'];
-const logsOn = (s: GuildSettings) => s.logChannel !== '' || s.logWebhookSealed !== '';
+const logsName = (s: GuildSettings) => s.logEvents.length > 0 && s.logFields.some((f) => IDENTITY.includes(f));
 
 /** Vrai si le staff pourra voir l'auteur : le membre doit alors être averti avant l'envoi. */
 export function willIdentify(member: { id: string; roleIds: string[] }, s: GuildSettings): boolean {
+  // La liste des membres masqués ne vaut pas pour le webhook : il montre tous les auteurs.
+  if (s.logWebhookSealed !== '' && logsName(s)) return true;
   if (isExempt(member, s)) return false;
-  return (s.reviewChannel !== '' && !s.reviewAnonymous) || (logsOn(s) && s.logEvents.length > 0 && s.logFields.some((f) => IDENTITY.includes(f)));
+  return (s.reviewChannel !== '' && !s.reviewAnonymous) || (s.logChannel !== '' && logsName(s));
 }
 
 const date = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
 
-export function buildLog(event: LogEvent, settings: GuildSettings): LogPayload {
+export function buildLog(event: LogEvent, settings: GuildSettings, target: LogTarget['name'] = 'channel'): LogPayload {
   const on = (field: LogField) => settings.logFields.includes(field);
-  const exempt = event.author !== undefined && isExempt(event.author, settings);
+  const exempt = target === 'channel' && event.author !== undefined && isExempt(event.author, settings);
   const fields: LogPayload['fields'] = [];
   const add = (key: LogField, value: string | undefined | null) => { if (on(key) && value) fields.push({ key, value }); };
   const author = exempt ? undefined : event.author;

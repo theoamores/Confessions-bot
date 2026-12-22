@@ -20,10 +20,10 @@ type Form = Record<string, string | undefined>;
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DAY = 86_400_000;
 const PRIVATE: (keyof GuildSettings)[] = ['logWebhookSealed', 'exemptUsers'];
-const INVITE_PERMISSIONS = '309304871936';
+const INVITE_PERMISSIONS = '326484741120';
 const FIELD_NAMES: Record<string, [string, string]> = {
   filterPatterns: ['Expressions régulières', 'Regular expressions'], color: ['Couleur', 'Colour'], confessAliases: ['Autres noms de /confess', 'Other names for /confess'], replyAliases: ['Autres noms de /reply', 'Other names for /reply'],
-  exemptUsers: ['Membres jamais identifiés', 'Members never identified'], cooldownSeconds: ['Attente entre deux envois', 'Wait between messages'], minAccountAgeSeconds: ['Âge minimum du compte', 'Minimum account age'],
+  burstLimit: ['Limite anti-raid', 'Raid limit'], exemptUsers: ['Membres masqués dans le salon', 'Members hidden in the channel'], cooldownSeconds: ['Attente entre deux envois', 'Wait between messages'], minAccountAgeSeconds: ['Âge minimum du compte', 'Minimum account age'],
 };
 const token = () => randomBytes(32).toString('base64url');
 const same = (a: unknown, b: string) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -126,6 +126,11 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
     flash(res, true, L(res)('Enregistré. Le bot l’applique dans les 15 secondes.', 'Saved. The bot applies it within 15 seconds.'));
     res.redirect(303, '/dev');
   });
+  d.post('/commands', (_req, res) => {
+    setState(db, { resync: Date.now() });
+    flash(res, true, L(res)('Commandes renvoyées à Discord dans les 15 secondes. Recharge ensuite Discord avec Ctrl+R.', 'Commands will be sent to Discord within 15 seconds. Then reload Discord with Ctrl+R.'));
+    res.redirect(303, '/dev');
+  });
   d.post('/block', (req, res) => {
     const { user, reason, remove } = req.body as Form;
     if (remove) { removeBlock(db, EVERYWHERE, { id: Number(remove) || 0 }); flash(res, true, L(res)('Blocage général levé.', 'Global block lifted.')); }
@@ -189,7 +194,10 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
     const channel = base.s.advanced && base.s.channels.includes(String(req.query.salon)) ? String(req.query.salon) : '';
     const s = getSettings(db, id, channel);
     const webhook = s.logWebhookSealed ? parseWebhookUrl(vault.open(s.logWebhookSealed)) : null;
+    // undefined : Discord n'a pas répondu, on n'affirme rien.
+    const hook = webhook && space === 'journal' ? await api.webhook(webhook.id, webhook.token).catch(() => undefined) : undefined;
     res.render(space, {
+      hook, elsewhere: hook ? hook.guildId !== id : false, selfExempt: s.exemptUsers.includes(need(res).userId),
       ...base, s, space, channel, tickets: space === 'journal' ? openTickets(id) : [], webhook: webhook && maskWebhook(webhook), blocks: listBlocks(db, id), splitDuration, LOG_FIELDS, LOG_EVENTS,
       deliveries: db.prepare('SELECT target, error, at FROM deliveries WHERE guild_id = ?').all(id),
       history: db.prepare('SELECT actor_id, fields, at FROM settings_history WHERE guild_id = ? ORDER BY id DESC LIMIT 20').all(id),

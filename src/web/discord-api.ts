@@ -13,6 +13,8 @@ export interface DiscordApi {
   /** Propriétaire de l'application Discord, ou membres de son équipe. */
   developers(): Promise<string[]>;
   leave(guildId: string): Promise<void>;
+  /** Nom et serveur d'un webhook ; null s'il n'existe plus. */
+  webhook(id: string, token: string): Promise<{ name: string; guildId: string | null } | null>;
 }
 const API = 'https://discord.com/api/v10';
 const MANAGE = 0x20n | 0x8n;
@@ -75,6 +77,15 @@ export function createDiscordApi(c: { token: string; clientId: string; clientSec
     },
     botGuilds: () => guildList.get(),
     developers: () => owners.get(),
+    async webhook(id, token) {
+      try {
+        const hook = await call<{ name: string | null; guild_id?: string }>(`/webhooks/${id}/${token}`, {}, '');
+        return { name: hook.name ?? 'Webhook', guildId: hook.guild_id ?? null };
+      } catch (error) {
+        if ((error as { status?: number }).status === 404) return null;
+        throw error;
+      }
+    },
     async leave(guildId) { await call(`/users/@me/guilds/${guildId}`, { method: 'DELETE' }); guildList.forget(); },
     async guild(guildId) {
       const [guild, channels] = await Promise.all([call<{ name: string; roles: Role[] }>(`/guilds/${guildId}`), call<{ id: string; name: string; type: number; position: number }[]>(`/guilds/${guildId}/channels`)]);

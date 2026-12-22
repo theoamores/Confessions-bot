@@ -6,9 +6,12 @@ export interface AppState {
   activity: string;
   presence: 'online' | 'idle' | 'dnd' | 'invisible';
   heartbeat: { at: number; ping: number; startedAt: number } | null;
+  /** Changer cette valeur demande au bot de réenregistrer toutes ses commandes. */
+  resync: number;
+  commands: { at: number; guilds: number; failed: number } | null;
 }
 export const PRESENCES = ['online', 'idle', 'dnd', 'invisible'] as const;
-const EMPTY: AppState = { paused: false, activity: '', presence: 'online', heartbeat: null };
+const EMPTY: AppState = { paused: false, activity: '', presence: 'online', heartbeat: null, resync: 0, commands: null };
 /** Portée des blocages valables sur tous les serveurs. */
 export const EVERYWHERE = '*';
 

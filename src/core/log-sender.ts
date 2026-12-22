@@ -10,6 +10,7 @@ const API = 'https://discord.com/api/v10';
 export function renderLog(payload: LogPayload, locale: 'fr' | 'en') {
   const text = payload.fields.find((f) => f.key === 'text')?.value;
   const description = [payload.exempt && `*${t(locale, 'log.exempt')}*`, payload.detail, text].filter(Boolean).join('\n\n').slice(0, 4000);
+  const image = payload.fields.find((f) => f.key === 'attachments')?.value.split('\n').find((url) => /^https:\/\/[^?]+\.(png|jpe?g|gif|webp)(\?|$)/i.test(url));
   return {
     allowed_mentions: { parse: [] },
     embeds: [{
@@ -17,6 +18,7 @@ export function renderLog(payload: LogPayload, locale: 'fr' | 'en') {
       color: 0x31566b, timestamp: new Date().toISOString(),
       ...(description && { description }),
       ...(payload.avatarUrl && { thumbnail: { url: payload.avatarUrl } }),
+      ...(image && { image: { url: image } }),
       fields: payload.fields.filter((f) => f.key !== 'text').map((f) => ({ name: t(locale, `field.${f.key}`), value: f.value.slice(0, 1024), inline: f.key !== 'attachments' })),
     }],
   };
@@ -38,10 +40,11 @@ export function createLogSender(deps: { db: DatabaseSync; vault: Vault; token: s
     if (!force && !s.logEvents.includes(event.name)) return [];
     const targets: LogTarget[] = [];
     if (s.logChannel) targets.push({ name: 'channel', send: (p) => post(`${API}/channels/${s.logChannel}/messages`, { authorization: `Bot ${deps.token}` }, renderLog(p, s.locale)) });
-    if (s.logWebhookSealed) targets.push({ name: 'webhook', send: async (p) => {
+    if (s.logWebhookSealed) targets.push({ name: 'webhook', send: async () => {
       const ref = parseWebhookUrl(deps.vault.open(s.logWebhookSealed));
       if (!ref) throw new Error('webhook');
-      await post(`${API}/webhooks/${ref.id}/${ref.token}`, {}, renderLog(p, s.locale));
+      // Sans wait=true, Discord répond « OK » même si le message n'a pas été enregistré.
+      await post(`${API}/webhooks/${ref.id}/${ref.token}?wait=true`, {}, renderLog(buildLog(event, s, 'webhook'), s.locale));
     } });
     const results = await deliverLog(buildLog(event, s), targets);
     recordDeliveries(deps.db, guildId, results);

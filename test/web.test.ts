@@ -27,6 +27,7 @@ const app = createApp({
     updateProfile: async () => {},
     botGuilds: async () => [{ id: G, name: '<b>Serveur</b>', icon: null, members: 5 }, { id: G2, name: 'Ailleurs', icon: null, members: 9 }],
     developers: async () => developers,
+    webhook: async () => ({ name: 'Relais', guildId: G2 }),
     leave: async (id) => { left.push(id); },
   },
   sendLog: createLogSender({ db, vault, token: 'x', fetch: async (url) => { posts.push(String(url)); return new Response('{}'); } }),
@@ -92,6 +93,10 @@ test('webhook masqué, utilisé en plus du salon, absent de l’export', async (
   posts.length = 0;
   await post(`/g/${G}/test-log`, { _csrf: csrf });
   assert.equal(posts.length, 2);
+  assert.ok(posts.some((p) => p.includes('/webhooks/') && p.endsWith('?wait=true')));
+  const page = await (await get(`/g/${G}/journal`)).text();
+  assert.match(page, /Relais.*autre serveur/s);
+  assert.match(page, /Ton compte est dans cette liste/);
   const data = await (await get(`/g/${G}/export`)).text();
   assert.ok(!data.includes('logWebhookSealed') && !data.includes(U));
   await post(`/g/${G}/import`, { _csrf: csrf, json: JSON.stringify({ footer: 'importé', logWebhookSealed: 'pirate' }) });
