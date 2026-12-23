@@ -25,6 +25,9 @@ export function channelButtons(s: GuildSettings): OutButton[] {
   return all.filter((b) => b.label.trim());
 }
 
+/** Boutons d'une confession qui n'est plus la dernière de son salon. */
+const olderButtons = (s: GuildSettings) => (s.oldButtons === 'none' ? [] : channelButtons(s).filter((b) => s.oldButtons === 'all' || b.action === 'reply'));
+
 export function createPublisher({ entries, gateway, settings, openPoll }: PublisherDeps) {
   async function post(id: number, entry: Pick<Entry, 'guildId' | 'channelId' | 'kind' | 'parentId'>, body: EntryBody): Promise<Published> {
     const s = settings(entry.guildId, entry.channelId);
@@ -59,7 +62,7 @@ export function createPublisher({ entries, gateway, settings, openPoll }: Publis
       const previous = entries.prompt(entry.channelId);
       entries.setPrompt(entry.channelId, messageId);
       // L'ancien message a pu être supprimé : la publication reste valable.
-      if (previous) await gateway.setButtons(entry.channelId, previous, []).catch(() => {});
+      if (previous && s.oldButtons !== 'all') await gateway.setButtons(entry.channelId, previous, olderButtons(s)).catch(() => {});
       // Sans la permission de créer un fil, le murmure reste publié.
       if (s.autoThread) await gateway.openThread(entry.channelId, messageId, `${s.replyTitle} · n° ${number}`).then((thread) => entries.setThread(id, thread), () => {});
     }
@@ -99,6 +102,17 @@ export function createPublisher({ entries, gateway, settings, openPoll }: Publis
     reject(id: number): boolean {
       const done = entries.move(id, 'pending', 'rejected');
       if (done) entries.forgetBody(id);
+      return done;
+    },
+    /** Remet les boutons des dernières confessions selon les réglages actuels. Renvoie le nombre de messages mis à jour. */
+    async restoreButtons(guildId: string, limit: number): Promise<number> {
+      let done = 0;
+      for (const entry of entries.recent(guildId, limit)) {
+        const s = settings(guildId, entry.channelId);
+        const latest = entries.prompt(entry.channelId) === entry.messageId;
+        // Un message supprimé ou inaccessible ne doit pas arrêter les autres.
+        await gateway.setButtons(entry.channelId, entry.messageId!, latest ? channelButtons(s) : olderButtons(s)).then(() => { done++; }, () => {});
+      }
       return done;
     },
     async remove(id: number): Promise<boolean> {

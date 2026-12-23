@@ -12,9 +12,9 @@ import { checkPatterns, exportSettings, importSettings } from '../core/transfer.
 import { maskWebhook, parseWebhookUrl } from '../core/webhook.ts';
 import { BUILT_IN } from './commands.ts';
 import { buttonRow, relative, textChannel } from './gateway.ts';
-import { channelButtons } from './publisher.ts';
+import { channelButtons, type createPublisher } from './publisher.ts';
 
-export interface ConfigDeps { client: Client; db: DatabaseSync; vault: Vault; sendLog: SendLog; baseUrl: string; isDeveloper(userId: string): Promise<boolean> }
+export interface ConfigDeps { client: Client; db: DatabaseSync; vault: Vault; sendLog: SendLog; publisher: Pick<ReturnType<typeof createPublisher>, 'restoreButtons'>; baseUrl: string; isDeveloper(userId: string): Promise<boolean> }
 type Command = ChatInputCommandInteraction<'cached'>;
 type Part = ButtonInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
 type Patch = Partial<GuildSettings>;
@@ -30,7 +30,7 @@ export function parseDuration(raw: string): number | null {
 /** « - » efface une valeur : Discord ne permet pas d'envoyer un texte vide. */
 const orEmpty = (value: string) => (value.trim() === '-' ? '' : value.trim());
 
-export function createConfig({ client, db, vault, sendLog, baseUrl, isDeveloper }: ConfigDeps) {
+export function createConfig({ client, db, vault, sendLog, publisher, baseUrl, isDeveloper }: ConfigDeps) {
   const L = (guildId: string) => { const en = getSettings(db, guildId).locale === 'en'; return (fr: string, english: string) => (en ? english : fr); };
   const tell = (i: Command | Part | ModalSubmitInteraction<'cached'>, content: string, more: object = {}) => {
     const message = { content: content.slice(0, 2000), ...SILENT, ...more };
@@ -73,7 +73,7 @@ export function createConfig({ client, db, vault, sendLog, baseUrl, isDeveloper 
     const ref = s.logWebhookSealed ? parseWebhookUrl(vault.open(s.logWebhookSealed)) : null;
     const field = (name: string, rows: [string, string | number][]) => ({ name, value: rows.map(([k, v]) => `**${k}** : ${v}`).join('\n').slice(0, 1024) });
     return new EmbedBuilder().setColor(0xffd23f).setTitle(scope ? say('Réglages du salon', 'Channel settings') : say('Réglages du serveur', 'Server settings')).setDescription(`${scope ? `<#${scope}>\n` : ''}Dashboard : ${baseUrl}/g/${guildId}`).addFields(
-      field(say('Publier', 'Publish'), [[say('Salons', 'Channels'), many(s.channels.slice(0, 20), '#')], [say('Murmures', 'Murmurs'), yes(s.confessions)], [say('Sondages', 'Polls'), yes(s.polls)], [say('Fichiers', 'Files'), yes(s.attachments)], [say('Fil automatique', 'Automatic thread'), yes(s.autoThread)], [say('Réglages par salon', 'Settings per channel'), yes(s.advanced)], [say('Langue', 'Language'), s.locale]]),
+      field(say('Publier', 'Publish'), [[say('Salons', 'Channels'), many(s.channels.slice(0, 20), '#')], [say('Murmures', 'Murmurs'), yes(s.confessions)], [say('Sondages', 'Polls'), yes(s.polls)], [say('Fichiers', 'Files'), yes(s.attachments)], [say('Fil automatique', 'Automatic thread'), yes(s.autoThread)], [say('MP des échos', 'Echo messages'), yes(s.replyNotices)], [say('Boutons des anciens murmures', 'Buttons on older murmurs'), { all: say('tous', 'all'), reply: say('répondre', 'reply'), none: say('aucun', 'none') }[s.oldButtons]], [say('Réglages par salon', 'Settings per channel'), yes(s.advanced)], [say('Langue', 'Language'), s.locale]]),
       field(say('Protéger', 'Protect'), [[say('Relecture', 'Review'), s.reviewChannel ? `<#${s.reviewChannel}>, ${s.reviewAnonymous ? say('auteurs cachés', 'authors hidden') : say('auteurs visibles', 'authors visible')}` : none], [say('Attente', 'Cooldown'), time(s.cooldownSeconds)], [say('Âge du compte', 'Account age'), time(s.minAccountAgeSeconds)], [say('Limite par 10 min', 'Limit per 10 min'), s.burstLimit || none], [say('Rôles autorisés', 'Allowed roles'), many(s.allowedRoles.slice(0, 10), '@&')], [say('Rôles exclus', 'Excluded roles'), many(s.deniedRoles.slice(0, 10), '@&')], [say('Filtre', 'Filter'), `${s.filterWords.length + s.filterFragments.length + s.filterPatterns.length} (${{ reject: say('refuser', 'refuse'), review: say('relire', 'review'), mask: say('masquer', 'mask') }[s.filterAction]})`]]),
       field(say('Personnaliser', 'Personalise'), [[say('Titres', 'Titles'), `${s.confessionTitle.slice(0, 60)} / ${s.replyTitle.slice(0, 60)}`], [say('Pied', 'Footer'), s.footer.slice(0, 150) || none], [say('Couleur', 'Colour'), s.color || say('au hasard', 'random')], [say('Boutons', 'Buttons'), [s.confessLabel, s.pollLabel, s.replyLabel].map((x) => x.slice(0, 40) || say('caché', 'hidden')).join(' / ')], ['Alias', [...s.confessAliases, ...s.replyAliases].map((a) => `/${a}`).slice(0, 10).join(' ') || none]]),
       field('Journal', [[say('Salon', 'Channel'), s.logChannel ? `<#${s.logChannel}>` : none], ['Webhook', ref ? maskWebhook(ref) : none], [say('Informations', 'Information'), label('field', s.logFields)], [say('Événements', 'Events'), label('log', s.logEvents)], [say('Masqués dans le salon', 'Hidden in the channel'), `${s.exemptUsers.length} ${say('membres', 'members')}, ${many(s.exemptRoles.slice(0, 8), '@&')}`]]),
@@ -128,7 +128,12 @@ export function createConfig({ client, db, vault, sendLog, baseUrl, isDeveloper 
         await target.send({ embeds: [new EmbedBuilder().setTitle(t(s.locale, 'panel.title')).setDescription(t(s.locale, 'panel.text')).setColor(0xffd23f)], components: [buttonRow(buttons)] });
         return tell(i, t(s.locale, 'ok.panel', { channel: `<#${target.id}>` }));
       }
-      case 'general': return save(i, defined({ confessions: get.getBoolean('confessions'), polls: get.getBoolean('polls'), attachments: get.getBoolean('files'), autoThread: get.getBoolean('auto-thread'), advanced: get.getBoolean('per-channel'), locale: get.getString('language') }));
+      case 'restore-buttons': {
+        await wait(i);
+        const done = await publisher.restoreButtons(g, get.getInteger('count') ?? 20);
+        return tell(i, say(`Boutons mis à jour sous ${done} message(s).`, `Buttons updated under ${done} message(s).`));
+      }
+      case 'general': return save(i, defined({ confessions: get.getBoolean('confessions'), polls: get.getBoolean('polls'), attachments: get.getBoolean('files'), autoThread: get.getBoolean('auto-thread'), replyNotices: get.getBoolean('reply-notices'), oldButtons: get.getString('old-buttons'), advanced: get.getBoolean('per-channel'), locale: get.getString('language') }));
       case 'limits': {
         const seconds = (name: string) => {
           const raw = get.getString(name);

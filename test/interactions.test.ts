@@ -18,6 +18,7 @@ function setup(developer = false) {
   const db = openDatabase(':memory:');
   const vault = createVault(randomBytes(32));
   const entries = createEntries(db, vault);
+  const dms: { id: string; content: string }[] = [];
   const state = { delay: 0, removeCode: 0, sendCode: 0, deadThread: '', threads: 0, sent: 0 };
   const gateway: Gateway = {
     async send(channelId) {
@@ -32,7 +33,7 @@ function setup(developer = false) {
   };
   saveSettings(db, G, { channels: [C] }, U);
   const publisher = createPublisher({ entries, gateway, settings: (g, c) => getSettings(db, g, c) });
-  const handle = createHandler({ client: { guilds: { cache: new Map() }, users: { send: async () => {} } } as never, db, vault, entries, polls: createPolls(db), publisher, sendLog: async () => [], baseUrl: '', isDeveloper: async () => developer });
+  const handle = createHandler({ client: { guilds: { cache: new Map() }, users: { send: async (id: string, m: { content: string }) => { dms.push({ id, content: m.content }); } } } as never, db, vault, entries, polls: createPolls(db), publisher, sendLog: async () => [], baseUrl: '', isDeveloper: async () => developer });
   /** Interaction factice qui note chaque réponse, comme le ferait Discord. */
   function make(kind: 'button' | 'modal' | 'command', extra: Record<string, unknown> = {}) {
     const said: string[] = [];
@@ -53,7 +54,7 @@ function setup(developer = false) {
     };
     return i;
   }
-  return { db, entries, publisher, state, handle: (i: unknown) => handle(i as never), make };
+  return { db, vault, dms, entries, publisher, state, handle: (i: unknown) => handle(i as never), make };
 }
 const entry = { guildId: G, channelId: C, kind: 'confession', authorId: U } as const;
 const body = { text: 'bonjour', files: [] };
@@ -124,4 +125,31 @@ test('sans permission : membre refusé, développeur accepté', async () => {
     await handle(i);
     assert.equal(entries.get(done.id)!.status, developer ? 'removed' : 'published');
   }
+});
+test('écho : MP par défaut, coupé par le membre depuis le MP ou par le serveur', async () => {
+  const { handle, make, publisher, dms, entries, vault, db } = setup();
+  const author = '500000000000000001';
+  const root = await publisher.publish({ ...entry, authorId: author }, body);
+  const echo = async () => { await handle(make('modal', { customId: `send:reply:${root.id}:0` })); await wait(5); };
+  await echo();
+  assert.deepEqual(dms.map((m) => m.id), [author]);
+  assert.match(dms[0]!.content, /fait écho.*bonjour/s);
+  const click = (action: string) => handle(make('button', { customId: `${action}:${G}`, user: { id: author }, inCachedGuild: () => false, update: async () => {} }));
+  await click('mute');
+  assert.equal(entries.wantsNotice(vault.fingerprint(G, author)), false);
+  await echo();
+  assert.equal(dms.length, 1);
+  await click('unmute');
+  await echo();
+  assert.equal(dms.length, 2);
+  saveSettings(db, G, { replyNotices: false }, U);
+  await echo();
+  assert.equal(dms.length, 2);
+});
+test('se répondre à soi-même n’envoie pas de MP', async () => {
+  const { handle, make, publisher, dms } = setup();
+  const root = await publisher.publish(entry, body);
+  await handle(make('modal', { customId: `send:reply:${root.id}:0` }));
+  await wait(5);
+  assert.equal(dms.length, 0);
 });

@@ -13,7 +13,7 @@ const G = '100000000000000001', C = '200000000000000001', R = '40000000000000000
 function setup(o: { manager?: boolean; developer?: boolean } = {}) {
   const { manager = true, developer = false } = o;
   const db = openDatabase(':memory:'), vault = createVault(randomBytes(32));
-  const config = createConfig({ client: { guilds: { cache: new Map() } } as never, db, vault, sendLog: async () => [], baseUrl: 'http://test', isDeveloper: async () => developer });
+  const config = createConfig({ client: { guilds: { cache: new Map() } } as never, db, vault, sendLog: async () => [], publisher: { restoreButtons: async (_g, n) => n }, baseUrl: 'http://test', isDeveloper: async () => developer });
   const base = () => {
     const said: { content?: string; embeds?: unknown[]; files?: unknown[] }[] = [];
     const say = async (m: never) => { said.push(m); };
@@ -32,7 +32,7 @@ function setup(o: { manager?: boolean; developer?: boolean } = {}) {
 test('chaque réglage du serveur est modifiable par commande', async () => {
   const { run, config, base, s } = setup();
   await run('channel-add', { channel: C });
-  await run('general', { confessions: false, polls: false, files: false, 'auto-thread': true, 'per-channel': true, language: 'en' });
+  await run('general', { confessions: false, polls: false, files: false, 'auto-thread': true, 'reply-notices': false, 'old-buttons': 'reply', 'per-channel': true, language: 'en' });
   await run('limits', { cooldown: '2h', 'account-age': '3j', 'per-10-minutes': 9 });
   for (const list of ['allowedRoles', 'deniedRoles', 'exemptRoles']) await run('roles', { list, add: R });
   await run('hide-member', { user: U, hidden: true });
@@ -104,4 +104,7 @@ test('limites de Discord : 25 sous-commandes, 25 options, 8000 caractères, text
     return texts.reduce((a, b) => a + b, 0) + (n.value?.length ?? 0) + [...(n.options ?? []), ...(n.choices ?? [])].reduce((a, x) => a + size(x), 0);
   };
   for (const c of configCommands() as unknown as Node[]) assert.ok(size(c) <= 8000, `${c.name} : ${size(c)}`);
+});
+test('/config restore-buttons annonce le nombre de messages remis à jour', async () => {
+  assert.match((await setup().run('restore-buttons')).said[0]!.content!, /20/);
 });

@@ -24,7 +24,7 @@ export function globalCommands(): Json[] {
     cmd('delete', 'Delete one of your messages', 'Supprimer un de tes messages').addStringOption((o) => opt(o, ...link).setRequired(true)),
     cmd('report', 'Report a murmur to staff', 'Signaler un murmure à l’équipe').addStringOption((o) => opt(o, ...link).setRequired(true)).addStringOption((o) => opt(o, ...reason).setMaxLength(500)),
     cmd('appeal', 'Contest a block', 'Contester un blocage').addStringOption((o) => opt(o, 'message', 'Your explanation', 'Ton explication').setRequired(true).setMaxLength(1000)),
-    cmd('notify', 'Be told when someone answers you', 'Être prévenu quand on te répond'),
+    cmd('notify', 'Direct messages when someone echoes you', 'Messages privés quand on te fait écho').addBooleanOption((o) => opt(o, 'enabled', 'Empty = switch', 'Vide = inverser')),
     cmd('checklogs', 'See whether staff can identify you', 'Savoir si l’équipe peut t’identifier'),
     cmd('help', 'How Murmure works', 'Comment fonctionne Murmure'),
     cmd('remove', 'Delete a murmur as staff', 'Supprimer un murmure en tant qu’équipe').setDefaultMemberPermissions(PermissionFlagsBits.KickMembers).addStringOption((o) => opt(o, ...link).setRequired(true)),

@@ -45,6 +45,12 @@ Ouvre <http://localhost:3000>, invite Murmure, puis suis l'**Assistant**.
 - Écris `-` pour vider un texte (pied de message, bouton, pseudo).
 - Durées : `30m`, `2h`, `1j`, ou `0` pour aucune.
 
+## Boutons et avertissements
+
+- Les boutons restent sous toutes les confessions. Pour en garder moins : `/config general old-buttons`.
+- `/config restore-buttons` remet ceux qui ont disparu sous les derniers messages.
+- L'auteur reçoit un message privé quand on lui fait écho. Il le coupe avec le bouton du message ou `/notify` ; le serveur le coupe pour tous avec `/config general reply-notices:False`.
+
 ## Logs
 
 Dans **Journal** :

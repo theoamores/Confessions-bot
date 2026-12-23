@@ -61,13 +61,13 @@ export function createEntries(db: DatabaseSync, vault: Vault) {
     },
     setLocked: (id: number, locked: boolean) => { db.prepare('UPDATE entries SET locked = ? WHERE id = ?').run(locked ? 1 : 0, id); },
     countSince: (guildId: string, since: number) => Number(db.prepare("SELECT count(*) AS n FROM entries WHERE guild_id = ? AND created_at > ? AND status <> 'rejected'").get(guildId, since)!.n),
-    wantsNotice: (authorPrint: string) => db.prepare('SELECT 1 FROM notify WHERE author_print = ?').get(authorPrint) !== undefined,
-    /** Active ou coupe l'avertissement de réponse, et renvoie le nouvel état. */
-    toggleNotice(authorPrint: string): boolean {
-      if (Number(db.prepare('DELETE FROM notify WHERE author_print = ?').run(authorPrint).changes)) return false;
-      db.prepare('INSERT INTO notify VALUES (?)').run(authorPrint);
-      return true;
+    /** Les avertissements de réponse sont actifs par défaut : on ne garde que les refus. */
+    wantsNotice: (authorPrint: string) => db.prepare('SELECT 1 FROM notice_off WHERE author_print = ?').get(authorPrint) === undefined,
+    setNotice(authorPrint: string, on: boolean): void {
+      db.prepare(on ? 'DELETE FROM notice_off WHERE author_print = ?' : 'INSERT OR IGNORE INTO notice_off VALUES (?)').run(authorPrint);
     },
+    /** Dernières confessions et derniers sondages encore en ligne, du plus récent au plus ancien. */
+    recent: (guildId: string, limit: number) => db.prepare("SELECT * FROM entries WHERE guild_id = ? AND status = 'published' AND kind <> 'reply' ORDER BY number DESC LIMIT ?").all(guildId, limit).map(toEntry),
     prompt: (channelId: string) => db.prepare('SELECT message_id FROM prompts WHERE channel_id = ?').get(channelId)?.message_id as string | undefined,
     setPrompt: (channelId: string, messageId: string) => { db.prepare('INSERT INTO prompts VALUES (?, ?) ON CONFLICT DO UPDATE SET message_id = excluded.message_id').run(channelId, messageId); },
   };

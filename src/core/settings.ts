@@ -15,6 +15,10 @@ export interface GuildSettings {
   polls: boolean;
   attachments: boolean;
   autoThread: boolean;
+  /** Message privé à l'auteur quand on lui répond ; chacun peut le couper pour soi. */
+  replyNotices: boolean;
+  /** Boutons laissés sous les confessions qui ne sont plus la dernière. */
+  oldButtons: 'all' | 'reply' | 'none';
   /** Nombre maximum de messages par tranche de 10 minutes sur le serveur ; 0 = sans limite. */
   burstLimit: number;
   allowedRoles: string[];
@@ -49,7 +53,7 @@ export interface GuildSettings {
 }
 
 export const DEFAULTS: Readonly<GuildSettings> = Object.freeze({
-  locale: 'fr', channels: [], advanced: false, confessions: true, polls: true, attachments: true, autoThread: false, burstLimit: 0,
+  locale: 'fr', channels: [], advanced: false, confessions: true, polls: true, attachments: true, autoThread: false, replyNotices: true, oldButtons: 'all', burstLimit: 0,
   allowedRoles: [], deniedRoles: [], cooldownSeconds: 0, minAccountAgeSeconds: 0,
   reviewChannel: '', reviewAnonymous: true,
   filterWords: [], filterFragments: [], filterPatterns: [], filterAction: 'reject',
@@ -68,7 +72,7 @@ const LIMITS: Partial<Record<keyof GuildSettings, number>> = {
 };
 const IDS: (keyof GuildSettings)[] = ['channels', 'allowedRoles', 'deniedRoles', 'exemptUsers', 'exemptRoles'];
 const CHOICES: Partial<Record<keyof GuildSettings, readonly string[]>> = {
-  locale: ['fr', 'en'], filterAction: ['reject', 'review', 'mask'], logFields: LOG_FIELDS, logEvents: LOG_EVENTS,
+  locale: ['fr', 'en'], oldButtons: ['all', 'reply', 'none'], filterAction: ['reject', 'review', 'mask'], logFields: LOG_FIELDS, logEvents: LOG_EVENTS,
   confessStyle: BUTTON_STYLES, pollStyle: BUTTON_STYLES, replyStyle: BUTTON_STYLES,
 };
 

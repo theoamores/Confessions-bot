@@ -139,16 +139,34 @@ export function createHandler(deps: BotDeps) {
     const done = await publisher.publish(entry, body);
     const link = messageUrl(i.guildId, done.channelId, done.messageId);
     log(i.guildId, { name: ref.kind, number: done.number, ...event, text: cleanText, link }, s);
-    if (parent) void tellAuthor(parent, i.user.id, link, s);
+    if (parent) void tellAuthors(parent, i.user.id, link, body.text, s);
     return say(i, s, 'sent.published', { link });
   }
 
-  /** Prévient l'auteur du murmure, s'il l'a demandé avec /notify. */
-  async function tellAuthor(parent: Entry, replierId: string, link: string, s: GuildSettings): Promise<void> {
-    if (!entries.wantsNotice(parent.authorPrint)) return;
-    const authorId = entries.authorId(parent.id);
-    if (authorId === replierId) return;
-    await client.users.send(authorId, { content: t(s.locale, 'dm.reply', { guild: client.guilds.cache.get(parent.guildId)?.name ?? '', link }), allowedMentions: { parse: [] } }).catch(() => {});
+  const noticeButton = (s: GuildSettings, guildId: string, on: boolean) => new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`${on ? 'mute' : 'unmute'}:${guildId}`).setLabel(t(s.locale, on ? 'dm.mute' : 'dm.unmute')).setStyle(ButtonStyle.Secondary));
+
+  /** Prévient en privé l'auteur visé et celui de la confession d'origine, sauf refus de leur part. */
+  async function tellAuthors(parent: Entry, replierId: string, link: string, text: string, s: GuildSettings): Promise<void> {
+    if (!s.replyNotices) return;
+    const targets = new Map([parent, rootOf(parent)].map((e) => [e.authorPrint, e.id]));
+    const hidden = text.startsWith('||') && text.endsWith('||');
+    const extract = (hidden ? text.slice(2, -2) : text).slice(0, 300).replace(/\n+/g, ' ').trim();
+    const quote = extract && `\n> ${hidden ? `||${extract}||` : extract}`;
+    for (const [print, entryId] of targets) {
+      const authorId = entries.authorId(entryId);
+      if (authorId === replierId || !entries.wantsNotice(print)) continue;
+      const content = t(s.locale, 'dm.reply', { guild: client.guilds.cache.get(parent.guildId)?.name ?? '', link }) + quote;
+      // Messages privés fermés : rien à faire.
+      await client.users.send(authorId, { content, components: [noticeButton(s, parent.guildId, true)], allowedMentions: { parse: [] } }).catch(() => {});
+    }
+  }
+  /** Bouton d'un message privé : coupe ou réactive les avertissements pour ce serveur. */
+  async function switchNotice(i: ButtonInteraction): Promise<void> {
+    const [action, guildId = ''] = i.customId.split(':');
+    const on = action === 'unmute';
+    entries.setNotice(vault.fingerprint(guildId, i.user.id), on);
+    await i.update({ components: [noticeButton(settingsFor(guildId), guildId, on)] });
   }
 
   async function report(i: Repliable, entry: Entry | null, reason: string) {
@@ -243,7 +261,7 @@ export function createHandler(deps: BotDeps) {
     const line = t(s.locale, 'review.approved', { who: `<@${i.user.id}>`, link });
     await i.message.edit({ content: line, components: [], allowedMentions: { parse: [] } }).catch(() => {});
     const parent = entry.parentId === null ? null : entries.get(entry.parentId);
-    if (parent) void tellAuthor(parent, entries.authorId(id), link, s);
+    if (parent) void tellAuthors(parent, entries.authorId(id), link, body?.text ?? '', s);
     log(i.guildId, { name: 'approved', number: done.number, ...(await authorOf(entry)), text: body?.text ?? '', attachments: files.map((f) => f.url), channelId: entry.channelId, link, moderatorId: i.user.id }, s);
     return say(i, s, 'sent.published', { link });
   }
@@ -299,7 +317,11 @@ export function createHandler(deps: BotDeps) {
       case 'remove': return erase(i, linked(), true);
       case 'lock': return lock(i, linked());
       case 'report': return report(i, linked(), i.options.getString('reason') ?? '');
-      case 'notify': return say(i, s, entries.toggleNotice(print(i.user.id)) ? 'ok.notify-on' : 'ok.notify-off');
+      case 'notify': {
+        const on = i.options.getBoolean('enabled') ?? !entries.wantsNotice(print(i.user.id));
+        entries.setNotice(print(i.user.id), on);
+        return say(i, s, on ? 'ok.notify-on' : 'ok.notify-off');
+      }
       case 'appeal': {
         // Un blocage général se conteste auprès du développeur, pas de l'équipe du serveur.
         const scope = blockedEverywhere(i.user.id) ? EVERYWHERE : i.guildId;
@@ -376,6 +398,10 @@ export function createHandler(deps: BotDeps) {
   }
 
   return async function handle(i: Interaction): Promise<void> {
+    if (i.isButton() && /^(un)?mute:\d+$/.test(i.customId)) {
+      await switchNotice(i).catch((error: { code?: unknown }) => console.error('Avertissement non modifié', { code: error.code ?? 'inconnu' }));
+      return;
+    }
     if (!i.inCachedGuild()) {
       if (i.isRepliable()) await i.reply({ content: t(i.locale === 'fr' ? 'fr' : 'en', 'no.guild'), ...QUIET }).catch(() => {});
       return;

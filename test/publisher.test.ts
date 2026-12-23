@@ -29,8 +29,8 @@ function setup(o: Partial<GuildSettings> = {}) {
 const entry = { guildId: 'g', channelId: 'c', kind: 'confession', authorId: '42' } as const;
 const body = { text: 'bonjour', files: [] };
 
-test('20 envois simultanés : numéros uniques, boutons sous le dernier seulement', async () => {
-  const { pub, sent } = setup();
+test('20 envois simultanés : numéros uniques, boutons sous le dernier seulement si demandé', async () => {
+  const { pub, sent } = setup({ oldButtons: 'none' });
   const done = await Promise.all(Array.from({ length: 20 }, () => pub.publish(entry, body)));
   assert.deepEqual(done.map((d) => d.number).sort((a, b) => a - b), Array.from({ length: 20 }, (_, i) => i + 1));
   assert.deepEqual(sent.filter((m) => m.buttons.length).map((m) => m.id), ['m20']);
@@ -94,8 +94,25 @@ test('avertissement de réponse et compteur anti-raid', async () => {
   await pub.publish(entry, body);
   assert.equal(entries.countSince('g', Date.now() - 1000), 1);
   assert.equal(entries.countSince('autre', 0), 0);
-  assert.equal(entries.wantsNotice('p'), false);
-  assert.equal(entries.toggleNotice('p'), true);
   assert.equal(entries.wantsNotice('p'), true);
-  assert.equal(entries.toggleNotice('p'), false);
+  entries.setNotice('p', false);
+  entries.setNotice('p', false);
+  assert.equal(entries.wantsNotice('p'), false);
+  entries.setNotice('p', true);
+  assert.equal(entries.wantsNotice('p'), true);
+});
+test('les boutons restent sous les confessions précédentes', async () => {
+  for (const [oldButtons, expected] of [['all', ['confess', 'poll', 'reply']], ['reply', ['reply']], ['none', []]] as const) {
+    const { pub, sent } = setup({ oldButtons });
+    await pub.publish(entry, body);
+    await pub.publish(entry, body);
+    assert.deepEqual(sent.map((m) => m.buttons.map((b) => b.action)), [[...expected], ['confess', 'poll', 'reply']]);
+  }
+});
+test('boutons déjà disparus : remis en place', async () => {
+  const { pub, sent } = setup();
+  for (let n = 0; n < 3; n++) await pub.publish(entry, body);
+  for (const m of sent) m.buttons = [];
+  assert.equal(await pub.restoreButtons('g', 2), 2);
+  assert.deepEqual(sent.map((m) => m.buttons.length), [0, 3, 3]);
 });
