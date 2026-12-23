@@ -6,7 +6,7 @@ export type Space = (typeof SPACES)[number];
 export const FIELDS: Record<Space, Partial<Record<keyof GuildSettings, Kind>>> = {
   publier: { locale: 'text', channels: 'many', advanced: 'flag', confessions: 'flag', polls: 'flag', attachments: 'flag', autoThread: 'flag', replyNotices: 'flag' },
   proteger: { reviewChannel: 'text', reviewAnonymous: 'flag', filterWords: 'lines', filterFragments: 'lines', filterPatterns: 'lines', filterAction: 'text', cooldownSeconds: 'duration', minAccountAgeSeconds: 'duration', burstLimit: 'number', allowedRoles: 'many', deniedRoles: 'many' },
-  personnaliser: { confessionTitle: 'text', replyTitle: 'text', footer: 'text', color: 'text', confessLabel: 'text', pollLabel: 'text', replyLabel: 'text', confessStyle: 'text', pollStyle: 'text', replyStyle: 'text', replyOnReplies: 'flag', oldButtons: 'text', confessAliases: 'lines', replyAliases: 'lines' },
+  personnaliser: { confessionTitle: 'text', replyTitle: 'text', footer: 'text', color: 'text', confessLabel: 'text', pollLabel: 'text', replyLabel: 'text', confessStyle: 'text', pollStyle: 'text', replyStyle: 'text', replyOnReplies: 'flag', oldButtons: 'text', textStyle: 'text', palette: 'lines', replyColor: 'text', bannerUrl: 'text', showNumber: 'flag', showDate: 'flag', titleIcon: 'flag', buttonIcons: 'flag', panelTitle: 'text', panelText: 'text', confessAliases: 'lines', replyAliases: 'lines' },
   journal: { logChannel: 'text', logFields: 'many', logEvents: 'many', exemptUsers: 'lines', exemptRoles: 'many' },
 };
 export const GUILD_WIDE = new Set<string>(['locale', 'channels', 'advanced', 'confessAliases', 'replyAliases', 'exemptUsers', 'exemptRoles']);

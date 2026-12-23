@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><%= title %> | Murmure</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><meta name="theme-color" content="#04070f">
 <link rel="preload" href="/static/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/murmure.css"><script src="/static/preview.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#contenu"><%= L('Aller au contenu', 'Skip to content') %></a>
 <header class="top">
-  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><path class="note" d="M4 5h24v14l-8 8H4z"/><path class="fold" d="M28 19h-8v8z"/></svg>Murmure</a>
+  <a class="brand" href="/"><img src="/static/favicon.svg" alt="">Murmure</a>
   <% if (locals.session) { %>
   <nav aria-label="<%= L('Général', 'General') %>"><a href="/" <% if (locals.here === 'servers') { %>aria-current="page"<% } %>><%= L('Serveurs', 'Servers') %></a><% if (locals.dev) { %><a href="/dev" <% if (locals.here === 'dev') { %>aria-current="page"<% } %>><%= L('Développeur', 'Developer') %></a><% } %></nav>
   <form method="post" action="/logout"><%- include('_csrf') %><span class="who"><%= session.name %></span><button class="plain"><%= L('Se déconnecter', 'Sign out') %></button></form>
@@ -18,7 +19,7 @@
 <% if (locals.guildId) { %>
 <div class="server">
   <div class="server-name"><%- include('_icon', { g: card }) %><h1><%= guild.name %></h1><% if (dev && !session.managed.has(guildId)) { %><span class="tag"><%= L('Accès développeur', 'Developer access') %></span><% } %></div>
-  <nav class="tabs" aria-label="<%= L('Réglages', 'Settings') %>"><% for (const [key, fr, en] of [['publier','Publier','Publish'],['proteger','Protéger','Protect'],['personnaliser','Personnaliser','Personalise'],['journal','Journal','Journal'],['assistant','Assistant','Assistant']]) { %><a href="/g/<%= guildId %>/<%= key %>" <% if (space === key) { %>aria-current="page"<% } %>><%= L(fr, en) %></a><% } %></nav>
+  <nav class="tabs" aria-label="<%= L('Réglages', 'Settings') %>"><% for (const [key, fr, en, icon] of [['publier','Publier','Publish','publish'],['proteger','Protéger','Protect','protect'],['personnaliser','Personnaliser','Personalise','style'],['journal','Journal','Journal','logs'],['assistant','Assistant','Assistant','yes']]) { %><a href="/g/<%= guildId %>/<%= key %>" <% if (space === key) { %>aria-current="page"<% } %>><img src="/static/icons/<%= icon %>.svg" alt=""><%= L(fr, en) %></a><% } %></nav>
 </div>
 <% } %>
 <main id="contenu">

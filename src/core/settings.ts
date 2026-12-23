@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 export const LOG_FIELDS = ['mention', 'name', 'id', 'avatar', 'accountAge', 'joinedAt', 'text', 'attachments', 'channel', 'link', 'moderator'] as const;
 export const LOG_EVENTS = ['confession', 'reply', 'poll', 'approved', 'rejected', 'removed', 'report', 'block', 'filter', 'settings'] as const;
 export const BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger'] as const;
+export const TEXT_STYLES = ['plain', 'quote', 'italic', 'guillemets'] as const;
 export type LogField = (typeof LOG_FIELDS)[number];
 export type LogEventName = (typeof LOG_EVENTS)[number];
 export type ButtonStyle = (typeof BUTTON_STYLES)[number];
@@ -50,6 +51,17 @@ export interface GuildSettings {
   replyOnReplies: boolean;
   confessAliases: string[];
   replyAliases: string[];
+  textStyle: (typeof TEXT_STYLES)[number];
+  /** Couleurs tirées au hasard quand `color` est vide ; vide = couleurs de Murmure. */
+  palette: string[];
+  replyColor: string;
+  bannerUrl: string;
+  showNumber: boolean;
+  showDate: boolean;
+  titleIcon: boolean;
+  buttonIcons: boolean;
+  panelTitle: string;
+  panelText: string;
 }
 
 export const DEFAULTS: Readonly<GuildSettings> = Object.freeze({
@@ -63,16 +75,18 @@ export const DEFAULTS: Readonly<GuildSettings> = Object.freeze({
   confessLabel: 'Murmurer', pollLabel: 'Sonder', replyLabel: 'Faire écho',
   confessStyle: 'success', pollStyle: 'secondary', replyStyle: 'secondary', replyOnReplies: true,
   confessAliases: [], replyAliases: [],
+  textStyle: 'plain', palette: [], replyColor: '', bannerUrl: '', showNumber: true, showDate: false, titleIcon: true, buttonIcons: true, panelTitle: '', panelText: '',
 } satisfies GuildSettings);
 
 // Ces réglages n'ont de sens que pour le serveur entier.
 const GUILD_ONLY: (keyof GuildSettings)[] = ['locale', 'channels', 'advanced', 'confessAliases', 'replyAliases', 'exemptUsers', 'exemptRoles'];
 const LIMITS: Partial<Record<keyof GuildSettings, number>> = {
   confessionTitle: 150, replyTitle: 150, footer: 1500, confessLabel: 80, pollLabel: 80, replyLabel: 80,
+  bannerUrl: 500, panelTitle: 200, panelText: 2000,
 };
 const IDS: (keyof GuildSettings)[] = ['channels', 'allowedRoles', 'deniedRoles', 'exemptUsers', 'exemptRoles'];
 const CHOICES: Partial<Record<keyof GuildSettings, readonly string[]>> = {
-  locale: ['fr', 'en'], oldButtons: ['all', 'reply', 'none'], filterAction: ['reject', 'review', 'mask'], logFields: LOG_FIELDS, logEvents: LOG_EVENTS,
+  locale: ['fr', 'en'], textStyle: TEXT_STYLES, oldButtons: ['all', 'reply', 'none'], filterAction: ['reject', 'review', 'mask'], logFields: LOG_FIELDS, logEvents: LOG_EVENTS,
   confessStyle: BUTTON_STYLES, pollStyle: BUTTON_STYLES, replyStyle: BUTTON_STYLES,
 };
 
@@ -100,7 +114,9 @@ function validate(patch: Partial<GuildSettings>): void {
     if ((field === 'reviewChannel' || field === 'logChannel') && value !== '' && !/^\d{17,20}$/.test(String(value)))
       throw new SettingsError(name, 'Salon invalide.');
     if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0)) throw new SettingsError(name, 'Durée invalide.');
-    if (field === 'color' && value !== '' && !/^#[0-9a-f]{6}$/i.test(String(value))) throw new SettingsError(name, 'Couleur attendue : #RRGGBB.');
+    if ((field === 'color' || field === 'replyColor' || field === 'palette') && list.some((v) => v !== '' && !/^#[0-9a-f]{6}$/i.test(String(v)))) throw new SettingsError(name, 'Couleur attendue : #RRGGBB.');
+    if (field === 'palette' && list.length > 12) throw new SettingsError(name, '12 couleurs maximum.');
+    if (field === 'bannerUrl' && value !== '' && (!URL.canParse(String(value)) || new URL(String(value)).protocol !== 'https:')) throw new SettingsError(name, 'Adresse attendue : https://…');
     if ((field === 'confessAliases' || field === 'replyAliases') && list.some((v) => !/^[-_\p{Ll}\p{Lo}\p{N}]{1,32}$/u.test(String(v))))
       throw new SettingsError(name, 'Alias : 32 caractères maximum, minuscules, chiffres et tirets.');
   }

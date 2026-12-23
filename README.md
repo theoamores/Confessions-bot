@@ -38,18 +38,17 @@ Ouvre <http://localhost:3000>, invite Murmure, puis suis l'**Assistant**.
 
 ## Régler Murmure depuis Discord
 
-`/config` couvre tous les réglages d'un serveur (permission « Gérer le serveur ») et `/developer` ceux du bot entier (développeur seulement). Les deux partagent la même base que le dashboard.
+Une seule commande : `/config` (permission « Gérer le serveur », ou développeur du bot). Elle ouvre un panneau privé avec un menu de pages, des boutons et des formulaires. Il partage la même base que le dashboard.
 
-- `/config show` affiche tout ; `/config log-content` ouvre deux menus à cocher.
-- `only-in` limite un réglage à un salon, après `/config general per-channel:True`.
-- Écris `-` pour vider un texte (pied de message, bouton, pseudo).
-- Durées : `30m`, `2h`, `1j`, ou `0` pour aucune.
+- Chaque choix est enregistré aussitôt.
+- Active **Publier → Réglages par salon** pour régler un salon à part.
+- La page **Développeur** n'apparaît que pour le développeur du bot.
 
 ## Boutons et avertissements
 
-- Les boutons restent sous toutes les confessions. Pour en garder moins : `/config general old-buttons`.
-- `/config restore-buttons` remet ceux qui ont disparu sous les derniers messages.
-- L'auteur reçoit un message privé quand on lui fait écho. Il le coupe avec le bouton du message ou `/notify` ; le serveur le coupe pour tous avec `/config general reply-notices:False`.
+- Les boutons restent sous toutes les confessions. Pour en garder moins : `/config` → **Personnaliser**.
+- `/config` → **Remettre les boutons disparus** remet ceux qui ont disparu sous les derniers messages.
+- L'auteur reçoit un message privé quand on lui fait écho. Il le coupe avec le bouton du message ou `/notify` ; le serveur le coupe pour tous avec `/config` → **Publier**.
 
 ## Logs
 

@@ -4,11 +4,15 @@ if (sample) {
   const draw = () => {
     for (const el of sample.querySelectorAll('[data-show]')) el.textContent = field(el.dataset.show);
     for (const el of sample.querySelectorAll('[data-button]')) {
-      el.textContent = field(`${el.dataset.button}Label`);
-      el.hidden = !el.textContent;
+      el.lastElementChild.textContent = field(`${el.dataset.button}Label`);
+      el.hidden = !el.lastElementChild.textContent;
       el.dataset.tone = field(`${el.dataset.button}Style`);
     }
-    const color = field('color');
+    for (const el of sample.querySelectorAll('[data-if]')) el.hidden = !document.querySelector(`[name="${el.dataset.if}"]`)?.checked;
+    sample.querySelector('[data-text]').dataset.text = field('textStyle');
+    const banner = sample.querySelector('[data-banner]'), url = field('bannerUrl');
+    if (/^https:\/\/\S+\.\S+/.test(url)) { if (banner.src !== url) banner.src = url; banner.hidden = false; } else banner.hidden = true;
+    const color = field('color') || field('palette').split('\n')[0].trim();
     if (/^#[0-9a-f]{6}$/i.test(color)) sample.style.setProperty('--tone', color); else sample.style.removeProperty('--tone');
   };
   document.addEventListener('input', draw);

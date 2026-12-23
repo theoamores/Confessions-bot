@@ -15,7 +15,7 @@ export function renderLog(payload: LogPayload, locale: 'fr' | 'en') {
     allowed_mentions: { parse: [] },
     embeds: [{
       title: t(locale, `log.${payload.event}`) + (payload.number === undefined ? '' : ` · n° ${payload.number}`),
-      color: 0x31566b, timestamp: new Date().toISOString(),
+      color: 0x1a7dff, timestamp: new Date().toISOString(),
       ...(description && { description }),
       ...(payload.avatarUrl && { thumbnail: { url: payload.avatarUrl } }),
       ...(image && { image: { url: image } }),

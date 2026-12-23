@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, StringSelectMenuBuilder, type Client, type GuildTextBasedChannel, type Message } from 'discord.js';
 import type { Polls, PollState } from '../core/polls.ts';
 import { t } from '../core/texts.ts';
+import { emojiOf, mark } from './emojis.ts';
 import type { Gateway, OutButton } from './publisher.ts';
 
 const STYLES = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger };
@@ -29,7 +30,11 @@ export function pollField(poll: PollState, locale: Locale) {
 const voteRow = (entryId: number, poll: PollState, locale: Locale) => new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
   new StringSelectMenuBuilder().setCustomId(`vote:${entryId}`).setPlaceholder(t(locale, 'poll.pick')).setMinValues(1).setMaxValues(poll.multiple ? poll.choices.length : 1)
     .addOptions(poll.choices.map((label, i) => ({ label, value: String(i) }))));
-export const buttonRow = (buttons: OutButton[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map((b) => new ButtonBuilder().setCustomId(`open:${b.action}`).setLabel(b.label).setStyle(STYLES[b.style])));
+export const buttonRow = (buttons: OutButton[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map((b) => {
+  const button = new ButtonBuilder().setCustomId(`open:${b.action}`).setLabel(b.label).setStyle(STYLES[b.style]);
+  const emoji = b.icon ? emojiOf(b.action) : undefined;
+  return emoji ? button.setEmoji(emoji) : button;
+}));
 const isSelectRow = (row: Message['components'][number]) => row.type === ComponentType.ActionRow && row.components.some((c) => c.type === ComponentType.StringSelect);
 
 export async function refreshPoll(message: Message, poll: PollState, locale: Locale): Promise<void> {
@@ -47,7 +52,9 @@ export function createGateway(client: Client, polls: Polls, localeOf: (guildId: 
       const channel = await textChannel(client, channelId);
       const locale = localeOf(channel.guildId);
       const poll = out.poll ? polls.state(out.entryId) : null;
-      const embed = new EmbedBuilder().setTitle(out.title).setColor(out.color);
+      const embed = new EmbedBuilder().setTitle(`${out.icon ? mark(out.icon) : ''} ${out.title}`.trim()).setColor(out.color);
+      if (out.dated) embed.setTimestamp();
+      if (out.image) embed.setImage(out.image);
       if (out.text) embed.setDescription(out.text);
       if (out.footer) embed.setFooter({ text: out.footer });
       if (poll) embed.addFields(pollField(poll, locale));

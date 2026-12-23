@@ -3,8 +3,8 @@ import type { Attachment, Entries, Entry, EntryBody, NewEntry, PollBody } from '
 import { runExclusive } from '../core/queue.ts';
 import type { ButtonStyle, GuildSettings } from '../core/settings.ts';
 
-export interface OutButton { action: 'confess' | 'poll' | 'reply'; label: string; style: ButtonStyle }
-export interface OutMessage { entryId: number; title: string; text: string; footer: string; color: number; files: Attachment[]; poll?: EntryBody['poll']; buttons: OutButton[] }
+export interface OutButton { action: 'confess' | 'poll' | 'reply'; label: string; style: ButtonStyle; icon: boolean }
+export interface OutMessage { entryId: number; title: string; text: string; footer: string; color: number; files: Attachment[]; poll?: EntryBody['poll']; buttons: OutButton[]; icon?: 'confess' | 'reply' | 'poll'; dated: boolean; image: string }
 export interface Gateway {
   send(channelId: string, message: OutMessage): Promise<string>;
   setButtons(channelId: string, messageId: string, buttons: OutButton[]): Promise<void>;
@@ -14,13 +14,24 @@ export interface Gateway {
 export interface Published { id: number; number: number; channelId: string; messageId: string }
 export interface PublisherDeps { entries: Entries; gateway: Gateway; settings(guildId: string, channelId: string): GuildSettings; openPoll?(entryId: number, poll: PollBody): void }
 
-const paint = (color: string) => (color ? Number.parseInt(color.slice(1), 16) : randomInt(0x1000000));
+/** Couleurs de Murmure, tirées au hasard quand le serveur n'a rien choisi. */
+export const PALETTE = ['#2ba8ff', '#1a7dff', '#7fdcff', '#0f5fd6', '#4f8dff', '#b8ecff'];
+function paint(s: GuildSettings, isReply: boolean): number {
+  const colors = s.palette.length ? s.palette : PALETTE;
+  return Number.parseInt(((isReply && s.replyColor) || s.color || colors[randomInt(colors.length)]!).slice(1), 16);
+}
+/** Met le texte en forme, sauf s'il est masqué ou deviendrait trop long pour Discord. */
+export function dress(text: string, style: GuildSettings['textStyle']): string {
+  if (!text || text.startsWith('||')) return text;
+  const dressed = { plain: text, quote: text.replace(/^/gm, '> '), italic: /[*_]/.test(text) ? text : text.replace(/^(\s*)(\S.*?)(\s*)$/gm, '$1*$2*$3'), guillemets: `« ${text} »` }[style];
+  return dressed.length <= 4096 ? dressed : text;
+}
 
 export function channelButtons(s: GuildSettings): OutButton[] {
   const all: OutButton[] = [
-    ...(s.confessions ? [{ action: 'confess', label: s.confessLabel, style: s.confessStyle } as const] : []),
-    ...(s.polls ? [{ action: 'poll', label: s.pollLabel, style: s.pollStyle } as const] : []),
-    ...(s.confessions ? [{ action: 'reply', label: s.replyLabel, style: s.replyStyle } as const] : []),
+    ...(s.confessions ? [{ action: 'confess', label: s.confessLabel, style: s.confessStyle, icon: s.buttonIcons } as const] : []),
+    ...(s.polls ? [{ action: 'poll', label: s.pollLabel, style: s.pollStyle, icon: s.buttonIcons } as const] : []),
+    ...(s.confessions ? [{ action: 'reply', label: s.replyLabel, style: s.replyStyle, icon: s.buttonIcons } as const] : []),
   ];
   return all.filter((b) => b.label.trim());
 }
@@ -45,8 +56,9 @@ export function createPublisher({ entries, gateway, settings, openPoll }: Publis
     if (body.poll) openPoll?.(id, body.poll);
     const message: OutMessage = {
       entryId: id,
-      title: `${isReply ? s.replyTitle : s.confessionTitle} · n° ${number}`,
-      text: body.text, footer: s.footer, color: paint(s.color), files: body.files, ...(body.poll && { poll: body.poll }),
+      title: (isReply ? s.replyTitle : s.confessionTitle) + (s.showNumber ? ` · n° ${number}` : ''),
+      text: dress(body.text, s.textStyle), footer: s.footer, color: paint(s, isReply), dated: s.showDate, image: s.bannerUrl,
+      ...(s.titleIcon && { icon: isReply ? 'reply' : body.poll ? 'poll' : 'confess' } as const), files: body.files, ...(body.poll && { poll: body.poll }),
       buttons: isReply ? (s.replyOnReplies ? buttons.filter((b) => b.action === 'reply') : []) : buttons,
     };
     const messageId = await gateway.send(target, message).catch(async (error: { code?: unknown }) => {

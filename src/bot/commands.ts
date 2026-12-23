@@ -1,5 +1,4 @@
 import { ApplicationCommandType, ChannelType, ContextMenuCommandBuilder, InteractionContextType, PermissionFlagsBits, SlashCommandBuilder, type RESTPostAPIContextMenuApplicationCommandsJSONBody as MenuJson, type RESTPostAPIChatInputApplicationCommandsJSONBody as Json } from 'discord.js';
-import { configCommands } from './config-commands.ts';
 import type { GuildSettings } from '../core/settings.ts';
 
 const cmd = (name: string, en: string, fr: string) => new SlashCommandBuilder().setName(name).setDescription(en).setDescriptionLocalizations({ fr }).setContexts(InteractionContextType.Guild);
@@ -37,7 +36,8 @@ export function globalCommands(): Json[] {
     cmd('confessunban', 'Lift a block', 'Lever un blocage').setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
       .addSubcommand((s) => opt(s, 'user', 'By member', 'Par membre').addUserOption((o) => opt(o, 'user', 'Member', 'Membre').setRequired(true)))
       .addSubcommand((s) => opt(s, 'confession', 'By murmur', 'Par murmure').addStringOption((o) => opt(o, ...link).setRequired(true))),
-  ].map((c) => c.toJSON()).concat(configCommands());
+    cmd('config', 'Open the settings panel', 'Ouvrir le panneau de réglages').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+  ].map((c) => c.toJSON());
 }
 
 /** Actions du clic droit sur un message. */

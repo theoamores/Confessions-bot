@@ -23,7 +23,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DAY = 86_400_000;
 const INVITE_PERMISSIONS = '326484741120';
 const FIELD_NAMES: Record<string, [string, string]> = {
-  filterPatterns: ['Expressions régulières', 'Regular expressions'], color: ['Couleur', 'Colour'], confessAliases: ['Autres noms de /confess', 'Other names for /confess'], replyAliases: ['Autres noms de /reply', 'Other names for /reply'],
+  filterPatterns: ['Expressions régulières', 'Regular expressions'], color: ['Couleur', 'Colour'], palette: ['Couleurs au hasard', 'Random colours'], replyColor: ['Couleur des échos', 'Echo colour'], bannerUrl: ['Image', 'Image'], confessAliases: ['Autres noms de /confess', 'Other names for /confess'], replyAliases: ['Autres noms de /reply', 'Other names for /reply'],
   burstLimit: ['Limite anti-raid', 'Raid limit'], exemptUsers: ['Membres masqués dans le salon', 'Members hidden in the channel'], cooldownSeconds: ['Attente entre deux envois', 'Wait between messages'], minAccountAgeSeconds: ['Âge minimum du compte', 'Minimum account age'],
 };
 const token = () => randomBytes(32).toString('base64url');
@@ -41,7 +41,7 @@ export function createApp({ db, vault, api, sendLog, baseUrl, clientId, develope
   app.disable('x-powered-by');
   app.use('/static', express.static(`${ROOT}public`));
   app.use((req, res, next) => {
-    res.set({ 'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' data: https://cdn.discordapp.com; form-action 'self' https://discord.com; base-uri 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store' });
+    res.set({ 'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' data: https:; form-action 'self' https://discord.com; base-uri 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store' });
     const english = req.acceptsLanguages('fr', 'en') === 'en';
     res.locals.lang = english ? 'en' : 'fr';
     res.locals.L = ((fr, en) => (english ? en : fr)) satisfies Say;

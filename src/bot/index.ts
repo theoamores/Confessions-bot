@@ -8,6 +8,7 @@ import { createPolls } from '../core/polls.ts';
 import { getSettings } from '../core/settings.ts';
 import { getState, setState } from '../core/state.ts';
 import { aliasCommands, contextCommands, globalCommands, revealTo } from './commands.ts';
+import { syncEmojis } from './emojis.ts';
 import { createGateway, refreshPoll, textChannel } from './gateway.ts';
 import { createHandler } from './interactions.ts';
 import { createPublisher } from './publisher.ts';
@@ -110,6 +111,7 @@ client.once(Events.ClientReady, async (ready) => {
   // Un arrêt en plein envoi ne doit pas laisser d'entrée fantôme.
   db.exec("UPDATE entries SET status = CASE WHEN body_sealed IS NULL THEN 'rejected' ELSE 'pending' END WHERE status = 'publishing'");
   console.log(`Murmure est prêt sur ${ready.guilds.cache.size} serveur(s).`);
+  await syncEmojis(client.rest, ready.application.id).then(({ added }) => { if (added) console.log(`${added} icône(s) envoyée(s) à Discord.`); }).catch(warn('Icônes non envoyées'));
   await tick();
   setInterval(() => void tick(), 15_000);
 });

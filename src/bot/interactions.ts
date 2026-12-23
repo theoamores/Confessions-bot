@@ -11,10 +11,11 @@ import { runExclusive } from '../core/queue.ts';
 import { getSettings, type GuildSettings } from '../core/settings.ts';
 import { EVERYWHERE, getState, setState } from '../core/state.ts';
 import { t, type TextKey } from '../core/texts.ts';
-import { createConfig } from './config.ts';
 import { menuAction, resolveCommand } from './commands.ts';
+import { emojiOf, mark } from './emojis.ts';
 import { readFormId, rejectForm, submissionForm } from './forms.ts';
 import { refreshPoll, relative, textChannel } from './gateway.ts';
+import { createPanel } from './panel.ts';
 import type { createPublisher } from './publisher.ts';
 
 export interface BotDeps { client: Client; db: DatabaseSync; vault: Vault; entries: Entries; polls: Polls; publisher: ReturnType<typeof createPublisher>; sendLog: SendLog; baseUrl: string; isDeveloper(userId: string): Promise<boolean> }
@@ -44,7 +45,7 @@ export function createHandler(deps: BotDeps) {
   };
   const log = (guildId: string, event: LogEvent, s: GuildSettings) => void sendLog(guildId, event, s).catch(() => {});
 
-  const config = createConfig(deps);
+  const panel = createPanel(deps);
   /** Équipe du serveur, ou développeur du bot. */
   const isStaff = async (m: GuildMember) => STAFF.some((p) => m.permissions.has(p)) || deps.isDeveloper(m.id);
   const refreshing = new Set<number>();
@@ -229,13 +230,13 @@ export function createHandler(deps: BotDeps) {
   }
 
   async function sendReview(id: number, body: EntryBody, s: GuildSettings, channelId: string, authorId: string | null) {
-    const embed = new EmbedBuilder().setTitle(t(s.locale, 'review.title')).setColor(0xc98a2b).addFields({ name: t(s.locale, 'field.channel'), value: `<#${channelId}>` });
+    const embed = new EmbedBuilder().setTitle(`${mark('look')} ${t(s.locale, 'review.title')}`.trim()).setColor(0x7fdcff).addFields({ name: t(s.locale, 'field.channel'), value: `<#${channelId}>` });
     if (body.text) embed.setDescription(body.text);
     if (body.poll) embed.addFields({ name: t(s.locale, 'form.options'), value: body.poll.choices.join('\n') });
     if (authorId) embed.addFields({ name: t(s.locale, 'field.mention'), value: `<@${authorId}>` });
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`accept:${id}`).setLabel(t(s.locale, 'review.approve')).setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(`decline:${id}`).setLabel(t(s.locale, 'review.reject')).setStyle(ButtonStyle.Secondary));
+      new ButtonBuilder().setCustomId(`accept:${id}`).setEmoji(emojiOf('yes', '✅')!).setLabel(t(s.locale, 'review.approve')).setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`decline:${id}`).setEmoji(emojiOf('no', '✖️')!).setLabel(t(s.locale, 'review.reject')).setStyle(ButtonStyle.Secondary));
     await (await textChannel(client, s.reviewChannel)).send({ embeds: [embed], components: [row], files: body.files.map((f) => ({ attachment: f.url, name: f.name })), allowedMentions: { parse: [] } });
   }
 
@@ -362,15 +363,14 @@ export function createHandler(deps: BotDeps) {
         log(i.guildId, { ...moderator, ...subject }, s);
         return say(i, s, 'ok.blocked');
       }
-      case 'config': case 'developer': return config.command(i);
+      case 'config': return panel.command(i);
     }
   }
 
   async function route(i: Interaction<'cached'>): Promise<unknown> {
     if (i.isChatInputCommand()) return command(i);
     if (i.isMessageContextMenuCommand()) return menu(i);
-    if ((i.isStringSelectMenu() || i.isButton()) && i.customId.startsWith('cfg:')) return config.component(i);
-    if (i.isModalSubmit() && i.customId === 'cfg:webhook') return config.modal(i);
+    if ('customId' in i && i.customId.startsWith('cfg:')) return i.isModalSubmit() ? (i.isFromMessage() ? panel.submit(i) : undefined) : panel.click(i);
     if (i.isStringSelectMenu() && i.customId.startsWith('vote:')) return vote(i, Number(i.customId.slice(5)));
     if (i.isModalSubmit()) {
       const ref = readFormId(i.customId);

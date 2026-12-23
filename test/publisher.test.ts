@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
-import { createPublisher, type Gateway, type OutMessage } from '../src/bot/publisher.ts';
+import { createPublisher, dress, PALETTE, type Gateway, type OutMessage } from '../src/bot/publisher.ts';
 import { createVault } from '../src/core/crypto.ts';
 import { openDatabase } from '../src/core/db.ts';
 import { createEntries } from '../src/core/entries.ts';
@@ -115,4 +115,20 @@ test('boutons déjà disparus : remis en place', async () => {
   for (const m of sent) m.buttons = [];
   assert.equal(await pub.restoreButtons('g', 2), 2);
   assert.deepEqual(sent.map((m) => m.buttons.length), [0, 3, 3]);
+});
+test('apparence : palette, couleur des échos, numéro, date et image', async () => {
+  const { pub, sent } = setup({ palette: ['#010203'], replyColor: '#0a0b0c', showNumber: false, showDate: true, titleIcon: false, bannerUrl: 'https://exemple.fr/a.png', textStyle: 'guillemets' });
+  const root = await pub.publish(entry, body);
+  await pub.publish({ ...entry, kind: 'reply', parentId: root.id }, body);
+  const [a, b] = [sent[0]!, sent[1]!];
+  assert.deepEqual([a.title, a.text, a.color, b.color, a.dated, a.image, a.icon], ['Murmure', '« bonjour »', 0x010203, 0x0a0b0c, true, 'https://exemple.fr/a.png', undefined]);
+  const plain = setup();
+  await plain.pub.publish(entry, body);
+  assert.ok(PALETTE.map((c) => Number.parseInt(c.slice(1), 16)).includes(plain.sent[0]!.color));
+});
+test('mise en forme du texte, sans casser un message masqué ou trop long', () => {
+  assert.equal(dress('a\nb', 'quote'), '> a\n> b');
+  assert.equal(dress('a\n\nb', 'italic'), '*a*\n\n*b*');
+  assert.equal(dress('||secret||', 'quote'), '||secret||');
+  assert.equal(dress('\n'.repeat(2000) + 'a', 'quote').startsWith('>'), false);
 });
