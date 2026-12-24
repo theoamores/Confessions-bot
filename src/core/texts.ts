@@ -8,7 +8,7 @@ const fr = {
   'ok.notify-on': 'Tu recevras un message privé quand quelqu’un répond à tes murmures sur ce serveur.', 'ok.notify-off': 'Tu ne seras plus prévenu des réponses sur ce serveur.', 'dm.reply': 'Quelqu’un t’a fait écho sur **{guild}** : {link}', 'dm.mute': 'Ne plus recevoir ces messages', 'dm.unmute': 'Les recevoir à nouveau',
   'panel.title': 'Quelque chose à dire tout bas ?', 'panel.text': 'Appuie sur un bouton. Le formulaire t’indique ce que l’équipe pourra voir avant l’envoi.', 'ok.panel': 'Panneau installé dans {channel}.',
   'form.reason': 'Motif (facultatif)', 'form.reject': 'Refuser ce murmure',
-  'notice.identified': 'Vos confessions privées. Auteur visible par la modération.',
+  'notice.identified': 'Vos confessions privées , encryptées.',
   'notice.anonymous': 'Vos confessions privées',
   'sent.published': 'C’est parti : {link}', 'sent.review': 'Ton message attend l’accord de l’équipe.',
   'no.paused': 'Murmure est en pause pour le moment. Réessaie plus tard.',
